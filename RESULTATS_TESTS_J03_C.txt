@@ -1,0 +1,13 @@
+Librairie du Bord Chez Ouatt — J03-C-0.4.0-demo
+Date : 09/12/2026
+
+41 tests automatisés réussis, zéro échec.
+- 35 tests antérieurs J02/J03-A/J03-B : régression réussie.
+- 6 tests supplémentaires : sauvegarde, manifeste, SHA256, restauration dans un fichier neuf, anti-écrasement, altération détectée.
+- Contrôle syntaxe Python (compileall) : OK.
+- Contrôle syntaxe JavaScript (node --check) : OK.
+- Essai de commandes CLI backup, verify et restore-copy en environnement de développement : OK.
+
+Non exécuté : Windows physique avec version J03-C, GitHub Actions distante, accès Android en 4G, impression et mise en service.
+
+Note : démonstration avec données fictives uniquement.

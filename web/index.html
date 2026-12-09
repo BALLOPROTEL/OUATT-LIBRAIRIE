@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Librairie du Bord Chez Ouatt – J03-B (comptes de test)</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="demo-ribbon">J03-B : COMPTES ET PERMISSIONS (DÉMONSTRATION) — AUCUNE DONNÉE RÉELLE</div>
+  <div id="auth-view" class="login-layout">
+    <div class="login-brand">
+      <img src="/logo.jpeg" alt="Logo de la Librairie du Bord Chez Ouatt">
+      <h1>Librairie du Bord Chez Ouatt</h1>
+      <p>J03-B · Comptes personnels · Multi-postes</p>
+      <span class="brand-note">Abengourou · Côte d’Ivoire</span>
+    </div>
+    <form id="login-form" class="login-card">
+      <div class="overline">ESSAI DE CONNEXION</div>
+      <h2>Connexion nominative (démo)</h2>
+      <p>Au premier lancement, le serveur affiche l’identifiant du propriétaire et son mot de passe initial. Les autres comptes se créent dans Administration.</p>
+      <label for="username">Identifiant</label>
+      <input id="username" type="text" autocomplete="username" required minlength="3" maxlength="32" value="proprietaire" placeholder="Identifiant personnel">
+      <label for="password">Mot de passe</label>
+      <input id="password" type="password" autocomplete="current-password" required minlength="12" placeholder="Mot de passe personnel">
+      <button type="submit" class="primary">Se connecter</button>
+      <div id="login-message" class="message" role="status" aria-live="polite"></div>
+      <p class="hint">Comptes de démonstration et ventes fictives uniquement. HTTP LAN non adapté aux données réelles.</p>
+    </form>
+  </div>
+  <div id="app-view" class="app-layout hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand"><img src="/logo.jpeg" alt="Logo de la librairie"><div>Librairie du Bord<br>Chez Ouatt</div></div>
+      <nav class="app-nav" aria-label="Navigation principale">
+        <button type="button" class="nav-item active" data-view="dashboard">▦ &nbsp; Tableau de bord</button>
+        <button type="button" class="nav-item" data-view="catalogue">▣ &nbsp; Produits</button>
+        <button type="button" class="nav-item" id="stock-nav" data-view="stock">▤ &nbsp; Stock</button>
+        <button type="button" class="nav-item hidden" id="users-nav" data-view="users">⚙ &nbsp; Administration</button>
+      </nav>
+      <div class="sidebar-info">Deux ordinateurs<br>Une base locale<br>Un téléphone Android</div>
+    </aside>
+    <main class="content">
+      <header class="topbar">
+        <div><h1>Librairie du Bord Chez Ouatt</h1><p>Validation technique du partage des données</p></div>
+        <div class="top-actions"><span id="current-user" class="user-chip">—</span><span id="server-pill" class="pill live">● Serveur connecté</span><button id="logout" class="ghost">Déconnexion</button></div>
+      </header>
+      <div id="view-dashboard">
+      <section class="intro"><div><div class="overline">POC J02</div><h2>Synchronisation des ventes et des stocks</h2><p>Ouvrez cette interface sur les deux PC, puis effectuez une vente sur l’un des postes. L’autre écran affiche le nouveau stock après actualisation.</p></div><div class="intro-logo">🛒</div></section>
+      <div class="kpis" id="dashboard-kpis">
+        <div class="kpi"><span>Produits de test</span><strong id="metric-products">—</strong></div>
+        <div class="kpi gold" id="metric-sales-card"><span>Ventes enregistrées</span><strong id="metric-sales">—</strong></div>
+        <div class="kpi" id="metric-revenue-card"><span>Recettes fictives</span><strong id="metric-revenue">—</strong></div>
+        <div class="kpi warning"><span>Stocks faibles</span><strong id="metric-warnings">—</strong></div>
+      </div>
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head"><h3>Produits & stocks</h3><button id="refresh" class="small-button">↻ Actualiser</button></div>
+          <div id="product-list" class="product-list"></div>
+        </section>
+        <section class="panel action-panel" id="sale-card">
+          <div class="panel-head"><h3>Simulation de vente</h3><span class="tag">100 % démo</span></div>
+          <form id="sale-form">
+            <label for="product">Article</label>
+            <select id="product" required></select>
+            <label for="quantity">Quantité</label>
+            <input id="quantity" type="number" min="1" max="1000" required value="1">
+            <div class="total" id="calculated-total">Total : —</div>
+            <button type="submit" class="primary">Valider la vente test</button>
+          </form>
+          <div id="sale-message" class="message" role="status" aria-live="polite"></div>
+          <div class="test-note"><b>Test de concurrence :</b> sélectionnez « Article TEST – dernière unité » sur les deux PC et cliquez presque en même temps. Une seule vente doit être acceptée. Une seconde tentative recevra « Stock insuffisant ».</div>
+        </section>
+      </div>
+      <section class="panel sales-panel" id="sales-panel">
+        <div class="panel-head"><h3>Ventes récentes (base commune)</h3><span class="last-refresh" id="last-refresh"></span></div>
+        <div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Article</th><th>Qté</th><th>Montant</th><th>Date (UTC)</th></tr></thead><tbody id="sales-body"><tr><td colspan="5">Aucune vente de test</td></tr></tbody></table></div>
+      </section>
+      </div>
+      <div id="view-catalogue" class="hidden">
+        <section class="intro"><div><div class="overline">J03-A — PREMIER MODULE FONCTIONNEL</div>
+          <h2>Gestion des produits</h2><p>Articles de démonstration. La création est persistée dans une base de test distincte de J02.</p></div><div class="intro-logo">▣</div></section>
+        <div class="two-col catalog-grid">
+          <section class="panel">
+            <div class="panel-head"><h3>Catalogue des produits</h3><button type="button" class="small-button" id="reload-catalogue">↻ Actualiser</button></div>
+            <label for="catalogue-search">Rechercher dans le catalogue</label>
+            <input id="catalogue-search" type="search" placeholder="Référence, nom ou catégorie">
+            <div class="table-wrap"><table><thead><tr><th>Réf.</th><th>Article</th><th>Catégorie</th><th>Prix de vente</th><th>Stock</th><th>Statut</th></tr></thead><tbody id="catalogue-body"></tbody></table></div>
+          </section>
+          <section class="panel" id="create-product-card">
+            <div class="panel-head"><h3>Ajouter un produit fictif</h3><span class="tag">Démo</span></div>
+            <form id="create-product-form" autocomplete="off">
+              <div class="form-grid">
+                <div><label for="new-sku">Référence</label><input id="new-sku" required maxlength="40" pattern="[A-Z0-9][A-Z0-9_-]{1,39}" placeholder="CAH-200"></div>
+                <div><label for="new-name">Nom de l'article</label><input id="new-name" required minlength="2" maxlength="120" placeholder="Cahier 200 pages"></div>
+                <div><label for="new-category">Catégorie</label><input id="new-category" required minlength="2" maxlength="70" placeholder="Fournitures scolaires"></div>
+                <div><label for="new-unit">Unité</label><select id="new-unit"><option>unité</option><option>boîte</option><option>paquet</option><option>rame</option><option>lot</option></select></div>
+                <div><label for="new-price">Prix de vente (FCFA)</label><input id="new-price" type="number" min="0" max="100000000" value="1000" required></div>
+                <div><label for="new-cost">Prix d'achat (FCFA)</label><input id="new-cost" type="number" min="0" max="100000000" value="750" required></div>
+                <div><label for="new-stock">Stock initial</label><input id="new-stock" type="number" min="0" max="100000000" value="10" required></div>
+                <div><label for="new-warning">Seuil d'alerte</label><input id="new-warning" type="number" min="0" max="100000000" value="3" required></div>
+              </div>
+              <button type="submit" class="primary">+ Ajouter ce produit</button>
+              <div id="product-message" class="message" role="status" aria-live="polite"></div>
+            </form>
+          </section>
+        </div>
+      </div>
+      <div id="view-stock" class="hidden">
+        <section class="intro"><div><div class="overline">J03-A — PREMIER MODULE FONCTIONNEL</div>
+          <h2>Stock et inventaire</h2><p>Entrées, sorties et ajustements motivés. Chaque opération garde une trace dans la base.</p></div><div class="intro-logo">▤</div></section>
+        <div class="two-col">
+          <section class="panel">
+            <div class="panel-head"><h3>États des stocks</h3><button type="button" class="small-button" id="reload-stock">↻ Actualiser</button></div>
+            <div class="table-wrap"><table><thead><tr><th>Référence</th><th>Article</th><th>Stock actuel</th><th>Seuil</th></tr></thead><tbody id="stock-table-body"></tbody></table></div>
+          </section>
+          <section class="panel" id="stock-adjust-card">
+            <div class="panel-head"><h3>Enregistrer un mouvement fictif</h3><span class="tag">Historisé</span></div>
+            <form id="adjust-stock-form">
+              <label for="adjust-product">Article</label><select id="adjust-product" required></select>
+              <label for="adjust-delta">Variation (+ entrée, − sortie)</label><input id="adjust-delta" type="number" min="-1000000" max="1000000" value="1" required>
+              <label for="adjust-reason">Motif obligatoire</label><input id="adjust-reason" maxlength="200" minlength="5" required placeholder="Réception livraison, inventaire...">
+              <button type="submit" class="primary">Enregistrer le mouvement test</button>
+              <div id="stock-message" class="message" role="status" aria-live="polite"></div>
+            </form>
+          </section>
+        </div>
+        <section class="panel sales-panel"><div class="panel-head"><h3>Historique des mouvements manuels</h3><span class="tag">Traçabilité</span></div>
+          <div class="table-wrap"><table><thead><tr><th>Date UTC</th><th>Article</th><th>Variation</th><th>Avant</th><th>Après</th><th>Motif</th></tr></thead><tbody id="adjustments-body"></tbody></table></div>
+        </section>
+      </div>
+      <div id="view-users" class="hidden">
+        <section class="intro"><div><div class="overline">J03-B — ACCÈS CONTRÔLÉ</div><h2>Administration des comptes</h2>
+        <p>Créer des identifiants individuels de démonstration. Le compte du propriétaire ne peut pas être modifié ici.</p></div><div class="intro-logo">⚙</div></section>
+        <div class="two-col">
+          <section class="panel"><div class="panel-head"><h3>Utilisateurs</h3><span class="tag">Permissions API</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle</th><th>État</th><th>Actions</th></tr></thead><tbody id="users-body"></tbody></table></div>
+          </section>
+          <section class="panel"><div class="panel-head"><h3>Créer un compte de test</h3></div>
+            <form id="create-user-form" autocomplete="off">
+              <label for="new-username">Identifiant (minuscules)</label>
+              <input id="new-username" required pattern="[a-z][a-z0-9._-]{2,31}" placeholder="vendeur01">
+              <label for="new-display-name">Nom à afficher</label>
+              <input id="new-display-name" required minlength="2" maxlength="80" placeholder="Vendeur 01">
+              <label for="new-role">Rôle</label>
+              <select id="new-role"><option value="caissier">Caissier</option><option value="stock">Gestionnaire de stock</option><option value="administrateur">Administrateur</option></select>
+              <label for="new-password">Mot de passe initial (min. 12 caractères)</label>
+              <input id="new-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Créer un mot de passe temporaire fort">
+              <button type="submit" class="primary">Créer le compte</button>
+              <div id="user-message" class="message" role="status" aria-live="polite"></div>
+            </form>
+          </section>
+        </div>
+        <section class="panel sales-panel hidden" id="audit-panel"><div class="panel-head"><h3>Journal d’audit des opérations</h3><span class="tag">Propriétaire uniquement</span></div>
+          <div class="table-wrap"><table><thead><tr><th>Date UTC</th><th>Utilisateur</th><th>Événement</th><th>Objet</th><th>Détail</th></tr></thead><tbody id="audit-body"></tbody></table></div>
+        </section>
+      </div>
+      <div class="footer-note">Accès local par réseau Wi-Fi/LAN. Accès distant uniquement via VPN privé + HTTPS. Les données de démonstration sont persistées sur le PC serveur, hors du dossier de l’application.</div>
+    </main>
+  </div>
+</body>
+</html>

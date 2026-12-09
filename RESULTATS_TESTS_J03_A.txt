@@ -1,0 +1,10 @@
+Librairie du Bord Chez Ouatt — J03-A
+Exécution locale sur environnement de développement
+Date: 2026-12-09T13:02:56+00:00
+Tests unitaires/intégration: 12 — OK
+Python: syntaxe / compilation — OK
+JavaScript: node --check web/app.js — OK
+Exécution navigateur graphique automatique: NON exécutée (ERR_BLOCKED_BY_ADMINISTRATOR dans environnement de test).
+Tests Windows du client, PC1+PC2 sur version J03-A, accès Android: À FAIRE.
+Sécurité: DEMONSTRATION seulement — mot de passe temporaire partagé, pas de RBAC production.
+Aucune donnée de boutique réelle utilisée.

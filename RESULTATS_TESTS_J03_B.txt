@@ -1,0 +1,23 @@
+PROJET : LIBRAIRIE DU BORD CHEZ OUATT
+LOT J03-B / Version J03-B-0.3.0-demo / 09 décembre 2026
+
+TESTS AUTOMATISÉS (environnement de développement)
+- Commande : python -m unittest discover -s tests -p test_*.py -v
+- Résultat : Ran 35 tests in 29.337s — OK
+- Échecs : 0 ; erreurs : 0
+- Syntaxes : Python compileall OK ; node --check web/app.js OK
+
+COUVERTURE FONCTIONNELLE
+- Rétrocompatibilité J02 et J03-A : ventes, concurrence, stock, produits, migrations et sauvegarde.
+- Authentification nominat ive, expiration de session, blocage après cinq essais infructueux.
+- Rôles propriétaire / administrateur / caissier / stock : refus HTTP 403 et contrôle des accès.
+- Propriétaire seul : accès aux totaux/recettes, historique financier et prix d'achat.
+- Création et modification de comptes, désactivation avec révocation, réinitialisation de mot de passe.
+- Secrets dérivés PBKDF2-HMAC-SHA256 600 000 itérations + sel individuel.
+- Journal d'audit des opérations de test.
+- Migration v2 → v3 avec sauvegarde préalable et récupération locale propriétaire.
+
+LIMITES
+- La navigation réelle en navigateur headless est BLOQUÉE dans cet environnement (ERR_BLOCKED_BY_ADMINISTRATOR). Les vues doivent être validées sur Windows par le porteur.
+- Test distant Android 4G via Tailscale en attente de connexion à domicile.
+- POC uniquement : pas de gestion de ventes réelles, de données personnelles ni de facturation légale.
