@@ -572,11 +572,11 @@ class PocHandler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         sys.stderr.write(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {self.client_address[0]} {self.command} {path}\n")
 
-    def send_data(self, code: int, payload: bytes, content_type: str, *, sensitive: bool = True):
+    def send_data(self, code: int, payload: bytes, content_type: str):
         self.send_response(code)
         self.send_header("Content-Type",content_type)
         self.send_header("Content-Length",str(len(payload)))
-        self.send_header("Cache-Control","no-store" if sensitive else "public, max-age=60")
+        self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","no-referrer")
@@ -653,7 +653,7 @@ class PocHandler(BaseHTTPRequestHandler):
         file=WEB_DIR/filename
         blob=file.read_bytes()
         typ={".js":"application/javascript", ".css":"text/css", ".html":"text/html", ".jpeg":"image/jpeg"}[file.suffix]
-        self.send_data(200,blob,typ+("; charset=utf-8" if typ.startswith(("text/","application/")) else ""),sensitive=path=="/")
+        self.send_data(200,blob,typ+("; charset=utf-8" if typ.startswith(("text/","application/")) else ""))
 
     def do_POST(self):
         path=urlparse(self.path).path
