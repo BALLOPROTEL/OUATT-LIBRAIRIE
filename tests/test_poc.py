@@ -43,7 +43,8 @@ class PocTests(unittest.TestCase):
             with urlopen(req, timeout=10) as res:
                 return res.status, json.loads(res.read())
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read())
+            with exc:
+                return exc.code, json.loads(exc.read())
 
     def login(self):
         status, data = self.call('auth/login', {'username': 'proprietaire', 'password': PASS})
