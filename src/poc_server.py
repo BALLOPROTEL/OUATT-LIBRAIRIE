@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OUATT Librairie J03-C — consolidation CI et sauvegardes, démo uniquement.
+"""OUATT Librairie J04-A — catalogue avancé, démo uniquement.
 
 Run: python src/poc_server.py --host 0.0.0.0 --port 8765
 """
@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "J03-C-0.4.0-demo"
+VERSION = "J04-A-0.5.0-demo"
 WORK_FACTOR = 600000
 ROLES = ("proprietaire", "administrateur", "caissier", "stock")
 PERMISSIONS = {
@@ -52,13 +52,13 @@ SEED_PRODUCTS = (
 
 
 def data_path() -> Path:
-    custom = os.getenv("OUATT_J03_DATA_DIR")
+    custom = os.getenv("OUATT_J04_DATA_DIR")
     if custom:
         return Path(custom).expanduser().resolve()
     if sys.platform == "win32":
         base = os.getenv("LOCALAPPDATA") or str(Path.home())
-        return Path(base) / "OUATT_LIBRAIRIE_J03C" / "data"
-    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J03C" / "data"
+        return Path(base) / "OUATT_LIBRAIRIE_J04A" / "data"
+    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J04A" / "data"
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -74,7 +74,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def init_db(db_path: Path) -> None:
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-        if version > 3:
+        if version > 4:
             raise RuntimeError("La base est plus récente que ce prototype : ne pas la modifier.")
         if version == 0:
             c.execute("BEGIN IMMEDIATE")
@@ -113,6 +113,7 @@ def init_db(db_path: Path) -> None:
                 raise
     ensure_catalog_v2(db_path, fresh=(version == 0))
     ensure_accounts_v3(db_path, fresh=(version == 0))
+    ensure_catalog_v4(db_path, fresh=(version == 0))
 
 
 def ensure_catalog_v2(db_path: Path, fresh: bool = False) -> None:
@@ -181,7 +182,7 @@ def verify_password(password: str, stored: str) -> bool:
 def ensure_accounts_v3(db_path: Path, fresh: bool = False) -> None:
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-    if version == 3:
+    if version >= 3:
         return
     if version != 2:
         raise RuntimeError(f"Migration comptes inattendue : {version}")
@@ -216,6 +217,37 @@ def ensure_accounts_v3(db_path: Path, fresh: bool = False) -> None:
             c.execute("COMMIT")
         except BaseException:
             if c.in_transaction: c.execute("ROLLBACK")
+            raise
+
+
+def ensure_catalog_v4(db_path: Path, fresh: bool = False) -> None:
+    """Add optional identifiers without changing legacy sales or stock."""
+    with closing(connect(db_path)) as c:
+        version = int(c.execute("PRAGMA user_version").fetchone()[0])
+        if version == 4:
+            return
+        if version != 3:
+            raise RuntimeError(f"Migration catalogue inattendue : {version}")
+        # Hold a write reservation while producing an independent pre-migration snapshot.
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            if int(c.execute("PRAGMA user_version").fetchone()[0]) != 3:
+                raise RuntimeError("Migration concurrente détectée.")
+            if not fresh:
+                stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                save = db_path.with_name(db_path.stem + ".avant_J04A_" + stamp + "_" + secrets.token_hex(4) + ".db")
+                with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as origin, closing(sqlite3.connect(save)) as copy:
+                    origin.backup(copy)
+                    if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise RuntimeError("Sauvegarde J04-A non intègre.")
+            c.execute("ALTER TABLE products ADD COLUMN barcode TEXT DEFAULT NULL")
+            c.execute("ALTER TABLE products ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
+            c.execute("CREATE UNIQUE INDEX products_barcode_unique ON products(barcode) WHERE barcode IS NOT NULL")
+            c.execute("PRAGMA user_version=4")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
             raise
 
 
@@ -342,6 +374,13 @@ def validate_product(payload: dict) -> tuple[dict | None, str | None]:
     name = payload.get("name", "")
     category = payload.get("category", "")
     unit = payload.get("unit", "unité")
+    barcode = payload.get("barcode", "")
+    variant = payload.get("variant", "")
+    # Preserve leading zeros and permit internal alphanumeric scanner codes.
+    if not isinstance(barcode, str) or (barcode.strip() and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", barcode.strip())):
+        return None, "Code-barres invalide (1 à 64 caractères alphanumériques, - ou _)."
+    if not isinstance(variant, str) or len(variant.strip()) > 80 or any(ord(ch) < 32 or ord(ch) == 127 for ch in variant):
+        return None, "Variante invalide (80 caractères maximum)."
     if not isinstance(sku,str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{1,39}",sku):
         return None,"Référence invalide (2 à 40 caractères, majuscules/chiffres/-/_)."
     if not isinstance(name,str) or not 2 <= len(name.strip()) <= 120:
@@ -354,7 +393,7 @@ def validate_product(payload: dict) -> tuple[dict | None, str | None]:
         val = payload.get(key, 0)
         if type(val) is not int or not (0 <= val <= 100000000):
             return None,f"Valeur incorrecte : {key}."
-    return {"sku":sku,"name":name.strip(),"category":category.strip(),"unit":unit,
+    return {"sku":sku,"name":name.strip(),"category":category.strip(),"unit":unit,"barcode":barcode.strip().upper() or None,"variant":variant.strip(),
             "price_fcfa":payload.get("price_fcfa",0),"cost_fcfa":payload.get("cost_fcfa",0),
             "warning_stock":payload.get("warning_stock",0),"stock":payload.get("stock",0)},None
 
@@ -366,8 +405,8 @@ def create_product(db_path: Path, payload: dict, actor_id: int | None = None) ->
     with closing(connect(db_path)) as c:
         try:
             c.execute("BEGIN IMMEDIATE")
-            cur=c.execute("""INSERT INTO products (sku,name,category,unit,price_fcfa,cost_fcfa,warning_stock,stock,active,updated_at)
-                VALUES (:sku,:name,:category,:unit,:price_fcfa,:cost_fcfa,:warning_stock,:stock,1,:now)""", dict(data,now=now))
+            cur=c.execute("""INSERT INTO products (sku,name,category,unit,price_fcfa,cost_fcfa,warning_stock,stock,active,updated_at,barcode,variant)
+                VALUES (:sku,:name,:category,:unit,:price_fcfa,:cost_fcfa,:warning_stock,:stock,1,:now,:barcode,:variant)""", dict(data,now=now))
             new_id=cur.lastrowid
             if data["stock"]:
                 c.execute("""INSERT INTO stock_adjustments
@@ -378,7 +417,7 @@ def create_product(db_path: Path, payload: dict, actor_id: int | None = None) ->
             return 201,{"id":new_id,"sku":data["sku"]}
         except sqlite3.IntegrityError:
             if c.in_transaction:c.execute("ROLLBACK")
-            return 409,{"error":"Référence déjà utilisée."}
+            return 409,{"error":"Référence ou code-barres déjà utilisé."}
         except BaseException:
             if c.in_transaction:c.execute("ROLLBACK")
             raise
@@ -429,7 +468,7 @@ def list_stock_adjustments(db_path: Path) -> list[dict]:
 
 def get_products(db_path: Path) -> list[dict]:
     with closing(connect(db_path)) as c:
-        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active FROM products ORDER BY id")]
+        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active,barcode,variant FROM products ORDER BY id")]
 
 
 def get_sales(db_path: Path) -> list[dict]:
@@ -717,13 +756,17 @@ def backup(db_path: Path, dst: Path) -> None:
 
 
 def main():
-    ap=argparse.ArgumentParser(description="J03-C — consolidation et sauvegardes (démo uniquement)")
+    ap=argparse.ArgumentParser(description="J04-A — catalogue avancé (démo uniquement)")
     ap.add_argument("--host",default="0.0.0.0")
     ap.add_argument("--port",type=int,default=8765)
-    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j03c.db")
+    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j04a.db")
     ap.add_argument("--backup",type=Path,help="Sauvegarder la base fictive")
     ap.add_argument("--reset-owner",action="store_true",help="Réinitialisation propriétaire HORS LIGNE, serveur arrêté")
     args=ap.parse_args()
+    # Protect earlier installations even when the new module is launched with --db.
+    args.db = args.db.expanduser().resolve()
+    if any(part.upper() in ("OUATT_LIBRAIRIE_J03C", "OUATT_LIBRAIRIE_J03B", "OUATT_LIBRAIRIE_J03A") for part in args.db.parts) or args.db.name.lower() in ("ouatt_j03c.db", "ouatt_j03b.db", "ouatt_j03a.db"):
+        ap.error("Base d'un lot antérieur interdite. Utiliser une nouvelle base ou une copie renommée.")
     if args.backup:
         backup(args.db,args.backup)
         print(f"Sauvegarde créée : {args.backup}")
@@ -740,9 +783,9 @@ def main():
     if first:
         initial_owner(args.db,pw)
     with PocHTTPServer((args.host,args.port),args.db) as server:
-        print("\nLibrairie du Bord Chez Ouatt — J03-C TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
+        print("\nLibrairie du Bord Chez Ouatt — J04-A TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
         print(f"URL locale : http://127.0.0.1:{server.server_port}",flush=True)
-        print("Base séparée J03-C :",args.db,flush=True)
+        print("Base séparée J04-A :",args.db,flush=True)
         if first:
             print("IDENTIFIANT PROPRIÉTAIRE : proprietaire",flush=True)
             print("MOT DE PASSE INITIAL (AFFICHÉ UNE SEULE FOIS) :",pw,flush=True)
