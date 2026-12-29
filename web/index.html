@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Librairie du Bord Chez Ouatt – J04-B (catalogue de test)</title>
-  <link rel="stylesheet" href="/style.css?v=j04b-0.6.0">
-  <script src="/app.js?v=j04b-0.6.0" defer></script>
+  <title>Librairie du Bord Chez Ouatt – J04-C (catalogue de test)</title>
+  <link rel="stylesheet" href="/style.css?v=j04c-0.7.0">
+  <script src="/app.js?v=j04c-0.7.0" defer></script>
 </head>
 <body>
-  <div class="demo-ribbon">J04-B : CATALOGUE ET TARIFS (DÉMONSTRATION) — AUCUNE DONNÉE RÉELLE</div>
+  <div class="demo-ribbon">J04-C : CATALOGUE ET TARIFS (DÉMONSTRATION) — AUCUNE DONNÉE RÉELLE</div>
   <div id="auth-view" class="login-layout">
     <div class="login-brand">
       <img src="/logo.jpeg" alt="Logo de la Librairie du Bord Chez Ouatt">
       <h1>Librairie du Bord Chez Ouatt</h1>
-      <p>J04-B · Catalogue et stocks · Multi-postes</p>
+      <p>J04-C · Catalogue et stocks · Multi-postes</p>
       <span class="brand-note">Abengourou · Côte d’Ivoire</span>
     </div>
     <form id="login-form" class="login-card">
@@ -79,14 +79,14 @@
       </section>
       </div>
       <div id="view-catalogue" class="hidden">
-        <section class="intro"><div><div class="overline">J04-B — CATALOGUE</div>
+        <section class="intro"><div><div class="overline">J04-C — CATALOGUE</div>
           <h2>Gestion des produits</h2><p>Chaque référence a son prix, son unité de vente et son propre stock.</p></div><div class="intro-logo">▣</div></section>
         <div class="two-col catalog-grid">
           <section class="panel">
             <div class="panel-head"><h3>Catalogue des produits</h3><button type="button" class="small-button" id="reload-catalogue">↻ Actualiser</button></div>
             <label for="catalogue-search">Rechercher dans le catalogue</label>
             <input id="catalogue-search" type="search" placeholder="Référence, nom, variante, code-barres ou catégorie">
-            <div class="table-wrap"><table><thead><tr><th>Réf. / Code-barres</th><th>Article / Variante</th><th>Catégorie</th><th>Unité</th><th>Prix de vente</th><th>Stock</th><th>Statut</th></tr></thead><tbody id="catalogue-body"></tbody></table></div>
+            <div class="table-wrap"><table><thead><tr><th>Photo</th><th>Réf. / Code-barres</th><th>Article / Variante</th><th>Catégorie</th><th>Unité</th><th>Prix de vente</th><th>Stock</th><th>Statut</th></tr></thead><tbody id="catalogue-body"></tbody></table></div>
           </section>
           <section class="panel" id="create-product-card">
             <div class="panel-head"><h3>Ajouter un produit fictif</h3><span class="tag">Démo</span></div>
@@ -108,6 +108,19 @@
             </form>
           </section>
         </div>
+        <section class="panel" id="photo-card">
+          <div class="panel-head"><h3>Photo du produit</h3></div>
+          <label for="photo-product">Référence</label><select id="photo-product"></select>
+          <div class="photo-preview"><img class="hidden" id="photo-preview" alt="Photo du produit"><span id="photo-empty">Aucune photo</span></div>
+          <button type="button" class="small-button" id="reload-photo">Afficher la photo</button>
+          <form id="photo-form" autocomplete="off">
+            <label for="photo-file">Importer une photo (JPG, PNG, WebP)</label>
+            <input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp" required>
+            <button type="submit" class="primary" id="save-photo">Enregistrer la photo</button>
+            <button type="button" class="small-button" id="remove-photo">Supprimer la photo</button>
+          </form>
+          <div id="photo-message" class="message" role="status" aria-live="polite"></div>
+        </section>
         <section class="panel hidden" id="price-card">
           <div class="panel-head"><h3>Tarifs et historique — propriétaire</h3></div>
           <label for="price-product">Référence produit</label>
@@ -148,6 +161,20 @@
         </div>
         <section class="panel sales-panel"><div class="panel-head"><h3>Historique des mouvements manuels</h3><span class="tag">Traçabilité</span></div>
           <div class="table-wrap"><table><thead><tr><th>Date UTC</th><th>Article</th><th>Variation</th><th>Avant</th><th>Après</th><th>Motif</th></tr></thead><tbody id="adjustments-body"></tbody></table></div>
+        </section>
+        <section class="panel" id="inventory-card">
+          <div class="panel-head"><h3>Inventaire physique</h3></div>
+          <label for="count-product">Référence</label><select id="count-product"></select>
+          <button type="button" id="load-count" class="small-button">Commencer le comptage</button>
+          <p id="count-baseline">Sélectionnez une référence.</p>
+          <form id="count-form" autocomplete="off">
+            <label for="count-quantity">Quantité réellement comptée</label><input id="count-quantity" type="number" min="0" max="100000000" required>
+            <label for="count-reason">Motif du comptage</label><input id="count-reason" minlength="5" maxlength="200" required placeholder="Inventaire de contrôle">
+            <button type="submit" class="primary" id="save-count" disabled>Valider le comptage</button>
+          </form>
+          <div id="count-message" class="message" role="status" aria-live="polite"></div>
+          <h3>Historique des comptages (100 derniers)</h3>
+          <div class="table-wrap"><table><thead><tr><th>Date UTC</th><th>Réf.</th><th>Auteur</th><th>Théorique</th><th>Compté</th><th>Écart</th><th>Motif</th></tr></thead><tbody id="count-history"></tbody></table></div>
         </section>
       </div>
       <div id="view-users" class="hidden">
