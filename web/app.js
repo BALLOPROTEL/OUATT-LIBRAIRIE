@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  let token = sessionStorage.getItem('ouatt_j04a_token') || '';
+  let token = sessionStorage.getItem('ouatt_j04b_token') || '';
   let products = [];
   let me = null;
   let isLoading = false;
@@ -33,10 +33,16 @@
     $('auth-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
   }
+  let priceTarget=null, priceLoadId=0;
+  function clearPrices() {
+    priceTarget=null; priceLoadId++; $('price-history').replaceChildren();
+    $('price-form').reset(); $('save-prices').disabled=true; $('price-message').textContent='';
+  }
   function logout(notify = true) {
+    clearPrices();
     const old = token;
     token = '';
-    sessionStorage.removeItem('ouatt_j04a_token');
+    sessionStorage.removeItem('ouatt_j04b_token');
     me=null;
     displayLogin();
     if (notify && old) fetch('/api/logout', { method:'POST', headers: { Authorization: 'Bearer ' + old } }).catch(() => {});
@@ -49,6 +55,8 @@
     visible('metric-sales-card',can('finance:read'));
     visible('metric-revenue-card',can('finance:read'));
     visible('create-product-card',can('catalog:create'));
+    visible('price-card',can('prices:manage'));
+    if(!can('prices:manage'))clearPrices();
     visible('stock-nav',can('stock:read'));
     visible('stock-adjust-card',can('stock:adjust'));
     visible('users-nav',can('users:read'));
@@ -122,7 +130,7 @@
     }
     if (products.some(p => String(p.id) === prev && p.stock > 0)) select.value = prev;
     updateTotal();
-    renderCatalog();renderStock();
+    renderCatalog();renderStock();renderPriceSelect();
   }
   function row(target, values) {
     const tr=document.createElement('tr');
@@ -136,6 +144,57 @@
       row(body,[p.barcode ? p.sku+" / "+p.barcode : p.sku,p.variant ? p.name+" — "+p.variant : p.name,p.category,p.unit,fcfa(p.price_fcfa),p.stock,p.active ? (p.stock<=p.warning_stock?'Stock faible':'Actif'):'Désactivé']);
     }
   }
+  function renderPriceSelect(){
+    if(!can('prices:manage'))return;
+    const select=$('price-product'), prev=select.value;
+    select.replaceChildren();
+    for(const p of products){
+      const option=document.createElement('option'); option.value=p.id;
+      text(option,p.sku+" — "+p.name+(p.variant?" — "+p.variant:""));select.append(option);
+    }
+    if(products.some(p=>String(p.id)===prev))select.value=prev;
+    if(!priceTarget || String(priceTarget.id)!==select.value){
+      $('save-prices').disabled=true;
+      priceTarget=null;
+      $('price-history').replaceChildren();
+    }
+  }
+  async function loadPrices(){
+    if(!can('prices:manage'))return;
+    const id=$('price-product').value;
+    clearPrices();
+    if(!id)return;
+    const loadId=priceLoadId;
+    try{
+      const data=await api('catalog/products/'+id+'/prices');
+      if(loadId!==priceLoadId || !can('prices:manage') || $('price-product').value!==id)return;
+      priceTarget=data.product;
+      $('edit-price').value=priceTarget.price_fcfa;
+      $('edit-cost').value=priceTarget.cost_fcfa;
+      for(const h of data.history){
+        const amount=v=>v===null?'—':fcfa(v);
+        row($('price-history'),[h.created_at.replace('T',' ').slice(0,19),h.username||'Initialisation',amount(h.old_cost_fcfa),amount(h.new_cost_fcfa),amount(h.old_price_fcfa),amount(h.new_price_fcfa),h.reason]);
+      }
+      $('save-prices').disabled=false;
+    } catch(e){if(loadId===priceLoadId)errorMsg('price-message',e.message,false);}
+  }
+  $('price-product').addEventListener('change',loadPrices);
+  $('reload-prices').addEventListener('click',loadPrices);
+  $('price-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(!can('prices:manage')||!priceTarget)return;
+    const target=priceTarget, id=String(target.id);
+    if($('price-product').value!==id)return;
+    $('save-prices').disabled=true;
+    const price_fcfa=Number($('edit-price').value),cost_fcfa=Number($('edit-cost').value),reason=$('price-reason').value;
+    try{
+      await api('catalog/products/'+id+'/prices','POST',{price_fcfa,cost_fcfa,reason,expected_revision:target.price_revision});
+      await refresh();
+      if(can('prices:manage')&&$('price-product').value===id){await loadPrices();errorMsg('price-message','Tarifs enregistrés et historisés.',true);}
+    }catch(err){
+      if(can('prices:manage')&&$('price-product').value===id){errorMsg('price-message',err.message,false);$('save-prices').disabled=false;}
+    }
+  });
   function renderStock() {
     const body=$('stock-table-body');body.replaceChildren();
     const select=$('adjust-product'),prev=select.value;select.replaceChildren();
@@ -191,7 +250,7 @@
     e.preventDefault(); const btn = e.currentTarget.querySelector('button'); btn.disabled=true;
     try {
       const result = await api('auth/login','POST',{username:$('username').value.trim().toLowerCase(),password:$('password').value});
-      token=result.token; sessionStorage.setItem('ouatt_j04a_token',token);
+      token=result.token; sessionStorage.setItem('ouatt_j04b_token',token);
       await loadMe(); displayApp(); await refresh();
     } catch(err) { errorMsg('login-message',err.message,false); }
     finally { btn.disabled=false; }
@@ -203,7 +262,9 @@
     const request_id = requestId(); // crypto.getRandomValues fonctionne aussi en LAN HTTP
     btn.disabled=true;
     try {
-      const res=await api('sales','POST',{product_id,quantity,request_id});
+      const selected=products.find(p=>p.id===product_id);
+      if(!selected)throw new Error('Article indisponible.');
+      const res=await api('sales','POST',{product_id,quantity,request_id,expected_price_fcfa:selected.price_fcfa});
       errorMsg('sale-message',`Vente de test ${res.receipt} enregistrée • ${fcfa(res.total_fcfa)} • Stock restant : ${res.stock_now}`,true);
       await refresh();
     } catch(err) { errorMsg('sale-message',err.message,false); await refresh(); }
