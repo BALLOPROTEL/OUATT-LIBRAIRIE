@@ -1,5 +1,5 @@
 @echo off
-echo Ce depot est desormais J04-B. Pour J03-C, utiliser l archive J03-C precedente.
-echo Pour J04-B lancer DEMARRER_J04_B_WINDOWS.bat.
+echo Ce depot est desormais J04-C. Utiliser l archive du lot precedent pour ses donnees.
+echo Pour J04-C lancer DEMARRER_J04_C_WINDOWS.bat.
 pause
 exit /b 1
