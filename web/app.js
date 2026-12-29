@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  let token = sessionStorage.getItem('ouatt_j04b_token') || '';
+  let token = sessionStorage.getItem('ouatt_j04c_token') || '';
   let products = [];
   let me = null;
   let isLoading = false;
@@ -39,10 +39,10 @@
     $('price-form').reset(); $('save-prices').disabled=true; $('price-message').textContent='';
   }
   function logout(notify = true) {
-    clearPrices();
+    clearPrices();clearMedia();
     const old = token;
     token = '';
-    sessionStorage.removeItem('ouatt_j04b_token');
+    sessionStorage.removeItem('ouatt_j04c_token');
     me=null;
     displayLogin();
     if (notify && old) fetch('/api/logout', { method:'POST', headers: { Authorization: 'Bearer ' + old } }).catch(() => {});
@@ -56,6 +56,9 @@
     visible('metric-revenue-card',can('finance:read'));
     visible('create-product-card',can('catalog:create'));
     visible('price-card',can('prices:manage'));
+    visible('photo-form',can('catalog:create'));
+    visible('count-form',can('stock:adjust'));
+    visible('load-count',can('stock:adjust'));
     if(!can('prices:manage'))clearPrices();
     visible('stock-nav',can('stock:read'));
     visible('stock-adjust-card',can('stock:adjust'));
@@ -130,7 +133,7 @@
     }
     if (products.some(p => String(p.id) === prev && p.stock > 0)) select.value = prev;
     updateTotal();
-    renderCatalog();renderStock();renderPriceSelect();
+    renderCatalog();renderStock();renderPriceSelect();renderMediaSelects();
   }
   function row(target, values) {
     const tr=document.createElement('tr');
@@ -142,8 +145,107 @@
     const body=$('catalogue-body');body.replaceChildren();
     for (const p of products.filter(p=>[p.sku,p.name,p.category,p.variant,p.barcode,p.unit].some(x=>String(x||"").toLocaleLowerCase('fr-FR').includes(q)))) {
       row(body,[p.barcode ? p.sku+" / "+p.barcode : p.sku,p.variant ? p.name+" — "+p.variant : p.name,p.category,p.unit,fcfa(p.price_fcfa),p.stock,p.active ? (p.stock<=p.warning_stock?'Stock faible':'Actif'):'Désactivé']);
+      const td=document.createElement('td');body.lastElementChild.prepend(td);thumbnail(p,td);
     }
   }
+  let photoTarget=null,countTarget=null,mediaEpoch=0;
+  const photoCache=new Map();
+  function clearMedia(){
+    mediaEpoch++;photoTarget=null;countTarget=null;photoCache.clear();
+    $('photo-preview').removeAttribute('src');$('photo-preview').classList.add('hidden');
+    $('photo-empty').classList.remove('hidden');$('count-history').replaceChildren();$('save-count').disabled=true;
+  }
+  function thumbnail(p,td){
+    const placeholder=document.createElement('span');placeholder.className='photo-placeholder';text(placeholder,'Sans photo');td.append(placeholder);
+    if(!p.has_photo)return;
+    const cacheKey=p.id+':'+p.photo_revision;
+    if(!photoCache.has(cacheKey)){
+      if(photoCache.size>=64)photoCache.clear();
+      photoCache.set(cacheKey,api('catalog/products/'+p.id+'/photo').then(r=>r.revision===p.photo_revision?r.png:null).catch(()=>null));
+    }
+    const epoch=mediaEpoch;
+    photoCache.get(cacheKey).then(png=>{
+      if(!png||!td.isConnected||mediaEpoch!==epoch)return;
+      const img=document.createElement('img');img.className='catalogue-thumb';img.alt=p.name;
+      img.src='data:image/png;base64,'+png;td.replaceChildren(img);
+    });
+  }
+  function renderMediaSelects(){
+    for(const id of ['photo-product','count-product']){
+      const el=$(id),prev=el.value;
+      el.replaceChildren();
+      for(const p of products){const o=document.createElement('option');o.value=p.id;text(o,p.sku+' — '+p.name);el.append(o);}
+      if(products.some(p=>String(p.id)===prev))el.value=prev;
+    }
+  }
+  async function loadPhoto(){
+    const id=$('photo-product').value,epoch=++mediaEpoch;photoTarget=null;
+    $('photo-preview').removeAttribute('src');$('photo-preview').classList.add('hidden');$('photo-empty').classList.remove('hidden');
+    if(!id)return;
+    try{
+      const data=await api('catalog/products/'+id+'/photo');
+      if(epoch!==mediaEpoch||$('photo-product').value!==id)return;
+      photoTarget={id,revision:data.revision};
+      if(data.png){$('photo-preview').src='data:image/png;base64,'+data.png;$('photo-preview').classList.remove('hidden');$('photo-empty').classList.add('hidden');}
+    }catch(e){if(epoch===mediaEpoch)errorMsg('photo-message',e.message,false);}
+  }
+  $('photo-product').addEventListener('change',loadPhoto);
+  $('reload-photo').addEventListener('click',loadPhoto);
+  async function imagePng(file){
+    if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Choisissez une image JPG, PNG ou WebP de 8 Mo maximum.');
+    const bitmap=await createImageBitmap(file);
+    try{
+      if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>40000000)throw new Error('Image trop grande.');
+      const ratio=Math.min(1,384/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }finally{bitmap.close();}
+  }
+  async function savePhoto(remove){
+    if(!can('catalog:create'))return;
+    const id=$('photo-product').value;
+    if(!photoTarget||photoTarget.id!==id){errorMsg('photo-message','Affichez la photo actuelle avant modification.',false);return;}
+    const target=photoTarget;
+    $('save-photo').disabled=true;$('remove-photo').disabled=true;
+    try{
+      const png=remove?null:await imagePng($('photo-file').files[0]);
+      if($('photo-product').value!==id||photoTarget!==target)return;
+      await api('catalog/products/'+id+'/photo','POST',{png,expected_revision:target.revision});
+      $('photo-file').value='';photoCache.clear();await refresh();
+      if($('photo-product').value===id){await loadPhoto();errorMsg('photo-message',remove?'Photo supprimée.':'Photo enregistrée.',true);}
+    }catch(e){errorMsg('photo-message',e.message,false);}finally{$('save-photo').disabled=false;$('remove-photo').disabled=false;}
+  }
+  $('photo-form').addEventListener('submit',e=>{e.preventDefault();savePhoto(false);});
+  $('remove-photo').addEventListener('click',()=>{if(confirm('Supprimer la photo de cette référence ?'))savePhoto(true);});
+  function resetCount(){
+    countTarget=null;$('save-count').disabled=true;$('count-baseline').textContent='Commencez un nouveau comptage.';
+    $('count-form').reset();
+  }
+  $('count-product').addEventListener('change',resetCount);
+  $('load-count').addEventListener('click',async()=>{
+    resetCount();await refresh();
+    const p=products.find(x=>String(x.id)===$('count-product').value);
+    if(!p)return;
+    countTarget={id:p.id,revision:p.stock_revision};
+    text($('count-baseline'),'Stock théorique au début du comptage : '+p.stock+' '+p.unit);
+    $('save-count').disabled=false;
+  });
+  async function loadInventory(){
+    if(!can('stock:read'))return;
+    const data=await api('inventory'),body=$('count-history');body.replaceChildren();
+    for(const h of data.counts)row(body,[h.created_at.replace('T',' ').slice(0,19),h.sku,h.username,h.stock_before,h.counted,h.delta,h.reason]);
+  }
+  $('count-form').addEventListener('submit',async e=>{
+    e.preventDefault();if(!countTarget||!can('stock:adjust'))return;
+    const target=countTarget;
+    $('save-count').disabled=true;
+    try{
+      const result=await api('catalog/products/'+target.id+'/inventory','POST',{counted:Number($('count-quantity').value),expected_revision:target.revision,reason:$('count-reason').value,request_id:requestId()});
+      resetCount();await refresh();await loadInventory();
+      errorMsg('count-message','Comptage enregistré. Écart : '+result.delta+'. Stock : '+result.stock_after,true);
+    }catch(e){resetCount();errorMsg('count-message',e.message,false);}
+  });
   function renderPriceSelect(){
     if(!can('prices:manage'))return;
     const select=$('price-product'), prev=select.value;
@@ -236,6 +338,7 @@
       const [p,s,st,adj,usr,aud]=await Promise.all(requests);
       products=p.products;adjustments=adj.adjustments;renderProducts();renderSales(s.sales);renderAdjustments();
       renderUsers(usr.users);renderAudit(aud.audit);
+      await loadInventory();
       text($('metric-products'),products.length);
       text($('metric-warnings'),products.filter(p=>p.stock<=p.warning_stock).length);
       if(st.stats){text($('metric-sales'),st.stats.sales);text($('metric-revenue'),fcfa(st.stats.revenue_fcfa));}
@@ -250,7 +353,7 @@
     e.preventDefault(); const btn = e.currentTarget.querySelector('button'); btn.disabled=true;
     try {
       const result = await api('auth/login','POST',{username:$('username').value.trim().toLowerCase(),password:$('password').value});
-      token=result.token; sessionStorage.setItem('ouatt_j04b_token',token);
+      token=result.token; sessionStorage.setItem('ouatt_j04c_token',token);
       await loadMe(); displayApp(); await refresh();
     } catch(err) { errorMsg('login-message',err.message,false); }
     finally { btn.disabled=false; }
