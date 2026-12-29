@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  let token = sessionStorage.getItem('ouatt_j03b_token') || '';
+  let token = sessionStorage.getItem('ouatt_j04a_token') || '';
   let products = [];
   let me = null;
   let isLoading = false;
@@ -36,7 +36,7 @@
   function logout(notify = true) {
     const old = token;
     token = '';
-    sessionStorage.removeItem('ouatt_j03b_token');
+    sessionStorage.removeItem('ouatt_j04a_token');
     me=null;
     displayLogin();
     if (notify && old) fetch('/api/logout', { method:'POST', headers: { Authorization: 'Bearer ' + old } }).catch(() => {});
@@ -111,12 +111,12 @@
     for (const p of products) {
       const row = document.createElement('div'); row.className = 'product-row';
       const info = document.createElement('div');
-      const name = document.createElement('span'); text(name, p.name);
-      const subtitle = document.createElement('small'); text(subtitle, `${p.sku} • ${fcfa(p.price_fcfa)}`);
+      const name = document.createElement('span'); text(name, p.variant ? p.name+" — "+p.variant : p.name);
+      const subtitle = document.createElement('small'); text(subtitle, `${p.sku} • ${fcfa(p.price_fcfa)} / ${p.unit}`);
       info.append(name, subtitle);
       const stock = document.createElement('div'); stock.className = 'stock ' + (p.stock <= p.warning_stock ? 'low' : ''); text(stock, p.stock + ' en stock');
       row.append(info, stock); parent.appendChild(row);
-      const opt = document.createElement('option'); opt.value = p.id; text(opt, `${p.name} (${p.stock} disponibles)`);
+      const opt = document.createElement('option'); opt.value = p.id; text(opt, `${p.sku} — ${p.name}${p.variant ? " — "+p.variant : ""} (${p.stock} ${p.unit})`);
       if (p.stock === 0 || !p.active) opt.disabled = true;
       select.appendChild(opt);
     }
@@ -132,8 +132,8 @@
   function renderCatalog() {
     const q=$('catalogue-search').value.toLocaleLowerCase('fr-FR').trim();
     const body=$('catalogue-body');body.replaceChildren();
-    for (const p of products.filter(p=>[p.sku,p.name,p.category].some(x=>x.toLocaleLowerCase('fr-FR').includes(q)))) {
-      row(body,[p.sku,p.name,p.category,fcfa(p.price_fcfa),p.stock,p.active ? (p.stock<=p.warning_stock?'Stock faible':'Actif'):'Désactivé']);
+    for (const p of products.filter(p=>[p.sku,p.name,p.category,p.variant,p.barcode,p.unit].some(x=>String(x||"").toLocaleLowerCase('fr-FR').includes(q)))) {
+      row(body,[p.barcode ? p.sku+" / "+p.barcode : p.sku,p.variant ? p.name+" — "+p.variant : p.name,p.category,p.unit,fcfa(p.price_fcfa),p.stock,p.active ? (p.stock<=p.warning_stock?'Stock faible':'Actif'):'Désactivé']);
     }
   }
   function renderStock() {
@@ -191,7 +191,7 @@
     e.preventDefault(); const btn = e.currentTarget.querySelector('button'); btn.disabled=true;
     try {
       const result = await api('auth/login','POST',{username:$('username').value.trim().toLowerCase(),password:$('password').value});
-      token=result.token; sessionStorage.setItem('ouatt_j03b_token',token);
+      token=result.token; sessionStorage.setItem('ouatt_j04a_token',token);
       await loadMe(); displayApp(); await refresh();
     } catch(err) { errorMsg('login-message',err.message,false); }
     finally { btn.disabled=false; }
@@ -221,7 +221,7 @@
     e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;
     const val=id=>Number($(id).value);
     try{
-      const data={sku:$('new-sku').value,name:$('new-name').value,category:$('new-category').value,unit:$('new-unit').value,
+      const data={sku:$('new-sku').value,name:$('new-name').value,category:$('new-category').value,unit:$('new-unit').value,variant:$('new-variant').value,barcode:$('new-barcode').value,
         price_fcfa:val('new-price'),cost_fcfa:val('new-cost'),stock:val('new-stock'),warning_stock:val('new-warning')};
       if(!['price_fcfa','cost_fcfa','stock','warning_stock'].every(k=>Number.isSafeInteger(data[k]))) throw new Error('Montants et quantités invalides.');
       const result=await api('catalog/products','POST',data);

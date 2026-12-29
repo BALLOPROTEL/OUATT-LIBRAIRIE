@@ -28,7 +28,7 @@ class BackupRestoreTests(unittest.TestCase):
         dest, manifest = snapshot(self.db, self.out)
         self.assertTrue(dest.exists())
         self.assertTrue(manifest.exists())
-        self.assertEqual(verify(dest)["sqlite_user_version"], 3)
+        self.assertEqual(verify(dest)["sqlite_user_version"], 4)
 
     def test_restored_copy_preserves_catalog_and_does_not_touch_source(self):
         with closing(sqlite3.connect(self.db)) as c, c:
@@ -39,7 +39,7 @@ class BackupRestoreTests(unittest.TestCase):
         with closing(sqlite3.connect(restored)) as c, c:
             after = c.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         self.assertEqual(before, after)
-        self.assertEqual(integrity_check(restored)[0], 3)
+        self.assertEqual(integrity_check(restored)[0], 4)
         with self.assertRaises(FileExistsError):
             restore_copy(archive, restored)
 
