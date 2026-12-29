@@ -120,6 +120,10 @@ class MigrationV3Tests(unittest.TestCase):
             db=Path(tmp)/'oldv2.db'
             mod.init_db(db)
             with closing(sqlite3.connect(db)) as c, c:
+                c.execute('DROP TABLE inventory_counts')
+                c.execute('ALTER TABLE products DROP COLUMN stock_revision')
+                c.execute('ALTER TABLE products DROP COLUMN photo_png')
+                c.execute('ALTER TABLE products DROP COLUMN photo_revision')
                 c.execute('DROP TABLE price_changes')
                 c.execute('ALTER TABLE products DROP COLUMN price_revision')
                 c.execute('DROP INDEX products_barcode_unique')
@@ -130,7 +134,7 @@ class MigrationV3Tests(unittest.TestCase):
                 c.execute('PRAGMA user_version=2')
             mod.init_db(db)
             with closing(sqlite3.connect(db)) as c, c:
-                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],5)
+                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],6)
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM products').fetchone()[0],9)
                 self.assertEqual(c.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             previous=list(Path(tmp).glob('oldv2.avant_J03B_*.db'))
