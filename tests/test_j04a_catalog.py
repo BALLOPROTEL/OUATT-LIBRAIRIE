@@ -60,6 +60,10 @@ class MigrationTests(unittest.TestCase):
             mod.initial_owner(db,"TestOwnerPassword123")
             self.assertEqual(mod.sell(db,1,16,str(uuid.uuid4()))[0],201)
             with closing(sqlite3.connect(db)) as c, c:
+                c.execute("DROP TABLE inventory_counts")
+                c.execute("ALTER TABLE products DROP COLUMN stock_revision")
+                c.execute("ALTER TABLE products DROP COLUMN photo_png")
+                c.execute("ALTER TABLE products DROP COLUMN photo_revision")
                 c.execute("DROP TABLE price_changes")
                 c.execute("ALTER TABLE products DROP COLUMN price_revision")
                 c.execute("DROP INDEX products_barcode_unique")
@@ -69,7 +73,7 @@ class MigrationTests(unittest.TestCase):
             mod.init_db(db)
             mod.init_db(db)
             with closing(sqlite3.connect(db)) as c:
-                self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],5)
+                self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],6)
                 self.assertEqual(c.execute("SELECT stock,barcode,variant FROM products WHERE sku='CAH-100'").fetchone(),(4,None,""))
                 self.assertEqual(c.execute("SELECT quantity,total_fcfa FROM sales WHERE id=1").fetchone(),(16,12000))
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM users").fetchone()[0],1)
