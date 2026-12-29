@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OUATT Librairie J04-A — catalogue avancé, démo uniquement.
+"""OUATT Librairie J04-B — tarifs historisés, démo uniquement.
 
 Run: python src/poc_server.py --host 0.0.0.0 --port 8765
 """
@@ -26,11 +26,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "J04-A-0.5.0-demo"
+VERSION = "J04-B-0.6.0-demo"
 WORK_FACTOR = 600000
 ROLES = ("proprietaire", "administrateur", "caissier", "stock")
 PERMISSIONS = {
-    "proprietaire": ("products:read", "sales:create", "sales:read", "finance:read", "catalog:create", "stock:read", "stock:adjust", "users:read", "users:manage", "audit:read"),
+    "proprietaire": ("products:read", "sales:create", "sales:read", "finance:read", "catalog:create", "prices:manage", "stock:read", "stock:adjust", "users:read", "users:manage", "audit:read"),
     "administrateur": ("products:read", "sales:create", "catalog:create", "stock:read", "stock:adjust", "users:read", "users:manage"),
     "caissier": ("products:read", "sales:create"),
     "stock": ("products:read", "stock:read", "stock:adjust"),
@@ -57,8 +57,8 @@ def data_path() -> Path:
         return Path(custom).expanduser().resolve()
     if sys.platform == "win32":
         base = os.getenv("LOCALAPPDATA") or str(Path.home())
-        return Path(base) / "OUATT_LIBRAIRIE_J04A" / "data"
-    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J04A" / "data"
+        return Path(base) / "OUATT_LIBRAIRIE_J04B" / "data"
+    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J04B" / "data"
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -74,7 +74,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def init_db(db_path: Path) -> None:
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-        if version > 4:
+        if version > 5:
             raise RuntimeError("La base est plus récente que ce prototype : ne pas la modifier.")
         if version == 0:
             c.execute("BEGIN IMMEDIATE")
@@ -114,6 +114,7 @@ def init_db(db_path: Path) -> None:
     ensure_catalog_v2(db_path, fresh=(version == 0))
     ensure_accounts_v3(db_path, fresh=(version == 0))
     ensure_catalog_v4(db_path, fresh=(version == 0))
+    ensure_prices_v5(db_path, fresh=(version == 0))
 
 
 def ensure_catalog_v2(db_path: Path, fresh: bool = False) -> None:
@@ -224,7 +225,7 @@ def ensure_catalog_v4(db_path: Path, fresh: bool = False) -> None:
     """Add optional identifiers without changing legacy sales or stock."""
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-        if version == 4:
+        if version >= 4:
             return
         if version != 3:
             raise RuntimeError(f"Migration catalogue inattendue : {version}")
@@ -244,6 +245,48 @@ def ensure_catalog_v4(db_path: Path, fresh: bool = False) -> None:
             c.execute("ALTER TABLE products ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
             c.execute("CREATE UNIQUE INDEX products_barcode_unique ON products(barcode) WHERE barcode IS NOT NULL")
             c.execute("PRAGMA user_version=4")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+
+
+def ensure_prices_v5(db_path: Path, fresh: bool = False) -> None:
+    """Preserve old data; record current prices as baseline, not fabricated history."""
+    with closing(connect(db_path)) as c:
+        version = int(c.execute("PRAGMA user_version").fetchone()[0])
+        if version == 5:
+            return
+        if version != 4:
+            raise RuntimeError(f"Migration tarifs inattendue : {version}")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            if int(c.execute("PRAGMA user_version").fetchone()[0]) != 4:
+                raise RuntimeError("Migration concurrente détectée.")
+            if not fresh:
+                stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                save = db_path.with_name(db_path.stem + ".avant_J04B_" + stamp + "_" + secrets.token_hex(4) + ".db")
+                with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as origin, closing(sqlite3.connect(save)) as copy:
+                    origin.backup(copy)
+                    if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise RuntimeError("Sauvegarde J04-B non intègre.")
+            c.execute("ALTER TABLE products ADD COLUMN price_revision INTEGER NOT NULL DEFAULT 0 CHECK(price_revision>=0)")
+            c.execute("""CREATE TABLE price_changes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL REFERENCES products(id),
+                user_id INTEGER REFERENCES users(id),
+                revision INTEGER NOT NULL CHECK(revision>=0),
+                old_price_fcfa INTEGER CHECK(old_price_fcfa>=0),
+                old_cost_fcfa INTEGER CHECK(old_cost_fcfa>=0),
+                new_price_fcfa INTEGER NOT NULL CHECK(new_price_fcfa>=0),
+                new_cost_fcfa INTEGER NOT NULL CHECK(new_cost_fcfa>=0),
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(product_id,revision))""")
+            c.execute("""INSERT INTO price_changes(product_id,revision,new_price_fcfa,new_cost_fcfa,reason,created_at)
+                SELECT id,0,price_fcfa,cost_fcfa,?,? FROM products""", ("État initial au démarrage de l'historique (pas de prix antérieur connu)",utc_now()))
+            c.execute("PRAGMA user_version=5")
             c.execute("COMMIT")
         except BaseException:
             if c.in_transaction:
@@ -408,6 +451,8 @@ def create_product(db_path: Path, payload: dict, actor_id: int | None = None) ->
             cur=c.execute("""INSERT INTO products (sku,name,category,unit,price_fcfa,cost_fcfa,warning_stock,stock,active,updated_at,barcode,variant)
                 VALUES (:sku,:name,:category,:unit,:price_fcfa,:cost_fcfa,:warning_stock,:stock,1,:now,:barcode,:variant)""", dict(data,now=now))
             new_id=cur.lastrowid
+            c.execute("""INSERT INTO price_changes(product_id,user_id,revision,new_price_fcfa,new_cost_fcfa,reason,created_at)
+                VALUES (?,?,0,?,?,?,?)""", (new_id,actor_id,data["price_fcfa"],data["cost_fcfa"],"Tarifs à la création",now))
             if data["stock"]:
                 c.execute("""INSERT INTO stock_adjustments
                     (request_id,product_id,delta,stock_before,stock_after,reason,created_at)
@@ -420,6 +465,56 @@ def create_product(db_path: Path, payload: dict, actor_id: int | None = None) ->
             return 409,{"error":"Référence ou code-barres déjà utilisé."}
         except BaseException:
             if c.in_transaction:c.execute("ROLLBACK")
+            raise
+
+
+def read_prices(db_path: Path, product_id: int) -> tuple[int,dict]:
+    with closing(connect(db_path)) as c:
+        c.execute("BEGIN")
+        product=c.execute("SELECT id,sku,name,price_fcfa,cost_fcfa,price_revision FROM products WHERE id=?",(product_id,)).fetchone()
+        if not product:
+            return 404,{"error":"Produit introuvable."}
+        rows=c.execute("""SELECT p.revision,p.old_price_fcfa,p.old_cost_fcfa,p.new_price_fcfa,p.new_cost_fcfa,
+            p.reason,p.created_at,u.username FROM price_changes p LEFT JOIN users u ON u.id=p.user_id
+            WHERE p.product_id=? ORDER BY p.revision DESC LIMIT 100""",(product_id,)).fetchall()
+        return 200,{"product":dict(product),"history":[dict(x) for x in rows]}
+
+
+def change_prices(db_path: Path, product_id: int, data: dict, actor_id: int) -> tuple[int,dict]:
+    price=data.get("price_fcfa")
+    cost=data.get("cost_fcfa")
+    revision=data.get("expected_revision")
+    reason=data.get("reason")
+    if any(type(x) is not int or not 0<=x<=100000000 for x in (price,cost)):
+        return 400,{"error":"Prix entiers en FCFA, entre 0 et 100 000 000."}
+    if type(revision) is not int or revision<0:
+        return 400,{"error":"Version de tarif invalide."}
+    if not isinstance(reason,str) or not 5<=len(reason.strip())<=200 or any(ord(ch)<32 for ch in reason):
+        return 400,{"error":"Motif obligatoire (5 à 200 caractères, une ligne)."}
+    reason=reason.strip()
+    with closing(connect(db_path)) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            p=c.execute("SELECT price_fcfa,cost_fcfa,price_revision FROM products WHERE id=?",(product_id,)).fetchone()
+            if not p:
+                c.execute("ROLLBACK")
+                return 404,{"error":"Produit introuvable."}
+            if p["price_revision"]!=revision:
+                c.execute("ROLLBACK")
+                return 409,{"error":"Tarifs modifiés depuis votre lecture. Rechargez les prix et vérifiez les montants."}
+            if (price,cost)==(p["price_fcfa"],p["cost_fcfa"]):
+                c.execute("ROLLBACK")
+                return 400,{"error":"Aucun changement de tarif."}
+            now=utc_now()
+            c.execute("UPDATE products SET price_fcfa=?,cost_fcfa=?,price_revision=price_revision+1,updated_at=? WHERE id=?",(price,cost,now,product_id))
+            c.execute("""INSERT INTO price_changes(product_id,user_id,revision,old_price_fcfa,old_cost_fcfa,new_price_fcfa,new_cost_fcfa,reason,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?)""",(product_id,actor_id,revision+1,p["price_fcfa"],p["cost_fcfa"],price,cost,reason,now))
+            write_audit(c,actor_id,"catalog.prices_changed",str(product_id),reason)
+            c.execute("COMMIT")
+            return 200,{"id":product_id,"price_fcfa":price,"cost_fcfa":cost,"price_revision":revision+1}
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
             raise
 
 
@@ -468,7 +563,7 @@ def list_stock_adjustments(db_path: Path) -> list[dict]:
 
 def get_products(db_path: Path) -> list[dict]:
     with closing(connect(db_path)) as c:
-        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active,barcode,variant FROM products ORDER BY id")]
+        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active,barcode,variant,price_revision FROM products ORDER BY id")]
 
 
 def get_sales(db_path: Path) -> list[dict]:
@@ -485,7 +580,7 @@ def stats(db_path: Path) -> dict:
         return {"products": products[0], "warnings": products[1], "sales": sales[0], "revenue_fcfa": sales[1]}
 
 
-def sell(db_path: Path, product_id: int, qty: int, request_id: str, actor_id: int | None = None) -> tuple[int, dict]:
+def sell(db_path: Path, product_id: int, qty: int, request_id: str, actor_id: int | None = None, expected_price_fcfa: int | None = None) -> tuple[int, dict]:
     """Atomic demo sale. BEGIN IMMEDIATE serializes simultaneous writers across threads/PCs."""
     if type(product_id) is not int or product_id <= 0:
         return 400, {"error": "Produit invalide."}
@@ -493,12 +588,14 @@ def sell(db_path: Path, product_id: int, qty: int, request_id: str, actor_id: in
         return 400, {"error": "La quantité doit être comprise entre 1 et 1 000."}
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", request_id):
         return 400, {"error": "Identifiant de demande invalide."}
+    if expected_price_fcfa is not None and (type(expected_price_fcfa) is not int or not 0 <= expected_price_fcfa <= 100000000):
+        return 400, {"error":"Prix affiché invalide."}
     with closing(connect(db_path)) as c:
         try:
             c.execute("BEGIN IMMEDIATE")
             existing = c.execute("SELECT * FROM sales WHERE request_id=?", (request_id,)).fetchone()
             if existing:
-                if existing["product_id"] != product_id or existing["quantity"] != qty:
+                if existing["product_id"] != product_id or existing["quantity"] != qty or (expected_price_fcfa is not None and existing["price_fcfa"] != expected_price_fcfa):
                     c.execute("ROLLBACK")
                     return 409, {"error": "Cet identifiant a déjà été utilisé pour une autre vente."}
                 p = c.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()
@@ -512,6 +609,9 @@ def sell(db_path: Path, product_id: int, qty: int, request_id: str, actor_id: in
             if not product["active"]:
                 c.execute("ROLLBACK")
                 return 409, {"error": "Produit désactivé : vente interdite."}
+            if expected_price_fcfa is not None and product["price_fcfa"]!=expected_price_fcfa:
+                c.execute("ROLLBACK")
+                return 409, {"error":"Prix modifié : actualisez et confirmez le nouveau montant."}
             if product["stock"] < qty:
                 c.execute("ROLLBACK")
                 return 409, {"error": f'Stock insuffisant : {product["stock"]} disponible(s).', "stock_now": product["stock"]}
@@ -669,6 +769,8 @@ class PocHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             permission={"/api/products":"products:read", "/api/sales":"sales:read", "/api/stats":"finance:read",
                         "/api/stock-adjustments":"stock:read", "/api/users":"users:read", "/api/audit":"audit:read"}.get(path)
+            price_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/prices",path)
+            if price_match: permission="prices:manage"
             user=self.protected(permission)
             if not user:return
             if path=="/api/me":
@@ -678,6 +780,9 @@ class PocHandler(BaseHTTPRequestHandler):
                 if user["role"]!="proprietaire":
                     for p in values:p.pop("cost_fcfa",None)
                 self.json(200,{"products":values})
+            elif price_match:
+                code,result=read_prices(self.server.db_path,int(price_match.group(1)))
+                self.json(code,result)
             elif path=="/api/sales":self.json(200,{"sales":get_sales(self.server.db_path)})
             elif path=="/api/stats":self.json(200,{"stats":stats(self.server.db_path)})
             elif path=="/api/stock-adjustments":self.json(200,{"adjustments":list_stock_adjustments(self.server.db_path)})
@@ -712,6 +817,8 @@ class PocHandler(BaseHTTPRequestHandler):
         if path=="/api/users": perm="users:manage"
         match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/adjust-stock",path)
         account_action=re.fullmatch(r"/api/users/([1-9][0-9]*)/(deactivate|reset-password)",path)
+        price_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/prices",path)
+        if price_match: perm="prices:manage"
         if match: perm="stock:adjust"
         if account_action:perm="users:manage"
         user=self.protected(perm)
@@ -719,7 +826,7 @@ class PocHandler(BaseHTTPRequestHandler):
         if path=="/api/sales":
             data=self.read_json()
             if data is None:return
-            code,result=sell(self.server.db_path,data.get("product_id"),data.get("quantity"),data.get("request_id"),user["id"])
+            code,result=sell(self.server.db_path,data.get("product_id"),data.get("quantity"),data.get("request_id"),user["id"],data.get("expected_price_fcfa"))
         elif path=="/api/catalog/products":
             data=self.read_json()
             if data is None:return
@@ -728,6 +835,10 @@ class PocHandler(BaseHTTPRequestHandler):
             data=self.read_json()
             if data is None:return
             code,result=create_user(self.server.db_path,user,data)
+        elif price_match:
+            data=self.read_json()
+            if data is None:return
+            code,result=change_prices(self.server.db_path,int(price_match.group(1)),data,user["id"])
         elif match:
             data=self.read_json()
             if data is None:return
@@ -756,16 +867,16 @@ def backup(db_path: Path, dst: Path) -> None:
 
 
 def main():
-    ap=argparse.ArgumentParser(description="J04-A — catalogue avancé (démo uniquement)")
+    ap=argparse.ArgumentParser(description="J04-B — tarifs historisés (démo uniquement)")
     ap.add_argument("--host",default="0.0.0.0")
     ap.add_argument("--port",type=int,default=8765)
-    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j04a.db")
+    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j04b.db")
     ap.add_argument("--backup",type=Path,help="Sauvegarder la base fictive")
     ap.add_argument("--reset-owner",action="store_true",help="Réinitialisation propriétaire HORS LIGNE, serveur arrêté")
     args=ap.parse_args()
     # Protect earlier installations even when the new module is launched with --db.
     args.db = args.db.expanduser().resolve()
-    if any(part.upper() in ("OUATT_LIBRAIRIE_J03C", "OUATT_LIBRAIRIE_J03B", "OUATT_LIBRAIRIE_J03A") for part in args.db.parts) or args.db.name.lower() in ("ouatt_j03c.db", "ouatt_j03b.db", "ouatt_j03a.db"):
+    if any(part.upper() in ("OUATT_LIBRAIRIE_J03C", "OUATT_LIBRAIRIE_J03B", "OUATT_LIBRAIRIE_J03A", "OUATT_LIBRAIRIE_J04A") for part in args.db.parts) or args.db.name.lower() in ("ouatt_j03c.db", "ouatt_j03b.db", "ouatt_j03a.db", "ouatt_j04a.db"):
         ap.error("Base d'un lot antérieur interdite. Utiliser une nouvelle base ou une copie renommée.")
     if args.backup:
         backup(args.db,args.backup)
@@ -783,9 +894,9 @@ def main():
     if first:
         initial_owner(args.db,pw)
     with PocHTTPServer((args.host,args.port),args.db) as server:
-        print("\nLibrairie du Bord Chez Ouatt — J04-A TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
+        print("\nLibrairie du Bord Chez Ouatt — J04-B TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
         print(f"URL locale : http://127.0.0.1:{server.server_port}",flush=True)
-        print("Base séparée J04-A :",args.db,flush=True)
+        print("Base séparée J04-B :",args.db,flush=True)
         if first:
             print("IDENTIFIANT PROPRIÉTAIRE : proprietaire",flush=True)
             print("MOT DE PASSE INITIAL (AFFICHÉ UNE SEULE FOIS) :",pw,flush=True)

@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Librairie du Bord Chez Ouatt – J04-A (catalogue de test)</title>
-  <link rel="stylesheet" href="/style.css?v=j04a-0.5.0">
-  <script src="/app.js?v=j04a-0.5.0" defer></script>
+  <title>Librairie du Bord Chez Ouatt – J04-B (catalogue de test)</title>
+  <link rel="stylesheet" href="/style.css?v=j04b-0.6.0">
+  <script src="/app.js?v=j04b-0.6.0" defer></script>
 </head>
 <body>
-  <div class="demo-ribbon">J04-A : CATALOGUE AVANCÉ (DÉMONSTRATION) — AUCUNE DONNÉE RÉELLE</div>
+  <div class="demo-ribbon">J04-B : CATALOGUE ET TARIFS (DÉMONSTRATION) — AUCUNE DONNÉE RÉELLE</div>
   <div id="auth-view" class="login-layout">
     <div class="login-brand">
       <img src="/logo.jpeg" alt="Logo de la Librairie du Bord Chez Ouatt">
       <h1>Librairie du Bord Chez Ouatt</h1>
-      <p>J04-A · Catalogue et stocks · Multi-postes</p>
+      <p>J04-B · Catalogue et stocks · Multi-postes</p>
       <span class="brand-note">Abengourou · Côte d’Ivoire</span>
     </div>
     <form id="login-form" class="login-card">
@@ -79,7 +79,7 @@
       </section>
       </div>
       <div id="view-catalogue" class="hidden">
-        <section class="intro"><div><div class="overline">J04-A — CATALOGUE</div>
+        <section class="intro"><div><div class="overline">J04-B — CATALOGUE</div>
           <h2>Gestion des produits</h2><p>Chaque référence a son prix, son unité de vente et son propre stock.</p></div><div class="intro-logo">▣</div></section>
         <div class="two-col catalog-grid">
           <section class="panel">
@@ -92,7 +92,7 @@
             <div class="panel-head"><h3>Ajouter un produit fictif</h3><span class="tag">Démo</span></div>
             <form id="create-product-form" autocomplete="off">
               <div class="form-grid">
-                <div><label for="new-sku">Référence</label><input id="new-sku" required maxlength="40" pattern="[A-Z0-9][A-Z0-9_-]{1,39}" placeholder="CAH-200"></div>
+                <div><label for="new-sku">Référence</label><input id="new-sku" required maxlength="40" pattern="[A-Z0-9][A-Z0-9_\-]{1,39}" placeholder="CAH-200"></div>
                 <div><label for="new-name">Nom de l'article</label><input id="new-name" required minlength="2" maxlength="120" placeholder="Cahier 200 pages"></div>
                 <div><label for="new-variant">Variante (facultative)</label><input id="new-variant" maxlength="80" placeholder="Couleur, format..."></div>
                 <div><label for="new-barcode">Code-barres (facultatif)</label><input id="new-barcode" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" placeholder="Ex. 001234567890"></div>
@@ -108,6 +108,24 @@
             </form>
           </section>
         </div>
+        <section class="panel hidden" id="price-card">
+          <div class="panel-head"><h3>Tarifs et historique — propriétaire</h3></div>
+          <label for="price-product">Référence produit</label>
+          <select id="price-product"></select>
+          <button type="button" class="small-button" id="reload-prices">Charger les tarifs actuels</button>
+          <form id="price-form" autocomplete="off">
+            <div class="form-grid">
+              <div><label for="edit-price">Nouveau prix de vente (FCFA)</label><input id="edit-price" type="number" min="0" max="100000000" required></div>
+              <div><label for="edit-cost">Nouveau prix d'achat (FCFA)</label><input id="edit-cost" type="number" min="0" max="100000000" required></div>
+            </div>
+            <label for="price-reason">Motif de la modification</label>
+            <input id="price-reason" minlength="5" maxlength="200" required placeholder="Ex. Révision du fournisseur">
+            <button type="submit" class="primary" id="save-prices" disabled>Enregistrer les nouveaux tarifs</button>
+          </form>
+          <div id="price-message" class="message" role="status" aria-live="polite"></div>
+          <h3>Historique de la référence (100 dernières entrées)</h3>
+          <div class="table-wrap"><table><thead><tr><th>Date UTC</th><th>Auteur</th><th>Ancien achat</th><th>Nouvel achat</th><th>Ancienne vente</th><th>Nouvelle vente</th><th>Motif</th></tr></thead><tbody id="price-history"></tbody></table></div>
+        </section>
       </div>
       <div id="view-stock" class="hidden">
         <section class="intro"><div><div class="overline">J03-A — PREMIER MODULE FONCTIONNEL</div>
