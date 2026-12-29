@@ -21,9 +21,42 @@ Tests : `TESTS_J03_C_WINDOWS.bat` ou `python -m unittest discover -s tests -p 't
 
 Sauvegarde démo : `SAUVEGARDER_J03_C_WINDOWS.bat` puis `python ops/backup_cli.py verify --backup CHEMIN.db`. Le `restore-copy` écrit dans un nouveau fichier, jamais dans la base active.
 
+## Reprise de la recette Windows J03-C
+
+1. Arrêter toute ancienne instance sur le port 8765, démarrer la version contenant le correctif de connexion (PR #6) et ouvrir `http://127.0.0.1:8765` en navigation privée. Se connecter avec l'identifiant `proprietaire` et le mot de passe J03-C conservé localement.
+2. En cas de mot de passe perdu uniquement : arrêter le serveur, ouvrir PowerShell dans le dossier du prototype, vérifier la présence de la base J03-C et lancer la récupération hors ligne :
+
+   ```powershell
+   $db = Join-Path $env:LOCALAPPDATA 'OUATT_LIBRAIRIE_J03C\data\ouatt_j03c.db'
+   if (Test-Path -LiteralPath $db -PathType Leaf) {
+       py -3 src\poc_server.py --db "$db" --reset-owner
+   } else { Write-Error 'Base J03-C introuvable ; ne pas poursuivre.' }
+   ```
+
+   Conserver le nouveau mot de passe localement, relancer le serveur et vérifier la connexion. Si le navigateur est en cause, la requête de connexion attendue est `POST /api/auth/login`, non `POST /api/login`. Ne partager aucun mot de passe ni contenu de base.
+3. Exécuter `TESTS_J03_C_WINDOWS.bat`. Vérifier ensuite une vente fictive et la variation du stock depuis les deux PC, ainsi que les permissions des comptes et le journal d'audit.
+4. Exécuter `SAUVEGARDER_J03_C_WINDOWS.bat`. Utiliser le chemin exact de la sauvegarde .db produite (avec son manifeste à côté) pour les commandes de vérification et de restauration :
+
+   ```powershell
+   $backup = Read-Host 'Chemin complet du fichier .db sauvegarde (sans guillemets)'
+   $output = Join-Path (Split-Path -Parent $backup) ("RESTORE_TEST_" + [guid]::NewGuid().ToString("N") + ".db")
+   py -3 ops\backup_cli.py verify --backup "$backup"
+   if ($LASTEXITCODE -eq 0) {
+       py -3 ops\backup_cli.py restore-copy --backup "$backup" --output "$output"
+       if ($LASTEXITCODE -eq 0) {
+           py -3 ops\backup_cli.py restore-copy --backup "$backup" --output "$output"
+           if ($LASTEXITCODE -eq 0) { Write-Error 'ECHEC : ecrasement accepte' }
+           else { Write-Host 'Refus de reecriture : confirmer le motif dans le message ERREUR.' }
+       }
+   }
+   ```
+
+   Vérifier les résultats et les données restaurées (ventes, stocks) sur la copie indépendante ; ne jamais remplacer la base active. Si le lanceur `py` est absent, utiliser `python` (3.11+).
+5. Documenter les résultats réels PASS/FAIL, sans secrets, pour le ticket #3. Les tests Android/4G et coupure WAN restent dans le ticket #2 : ne pas exposer le port sur Internet ni activer Funnel.
+
 ## État des lots
 
-J02 réseau local PC1–PC2 accepté 5/5 ; accès Android en 4G via Tailscale, coupure Internet et restauration terrain encore à vérifier. J03-A Produits/Stocks et J03-B comptes/permissions acceptés par le porteur. J03-C : 41 tests locaux réussis avant publication ; vérifier séparément les résultats des GitHub Actions et la recette Windows.
+J02 réseau local PC1–PC2 accepté 5/5 ; accès Android en 4G via Tailscale, coupure Internet et restauration terrain encore à vérifier. J03-A Produits/Stocks et J03-B comptes/permissions acceptés par le porteur. J03-C : 43 tests locaux réussis lors du correctif de connexion PR #6 ; CI post-fusion réussie sur les quatre jobs (Python 3.11/3.12/3.13 et JavaScript). La recette Windows demeure ouverte (#3), tout comme la recette Android/4G et WAN (#2). Aucun résultat terrain n'est présumé.
 
 ## Sécurité et limites
 
