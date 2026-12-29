@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import unittest
@@ -30,12 +31,12 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertEqual(verify(dest)["sqlite_user_version"], 3)
 
     def test_restored_copy_preserves_catalog_and_does_not_touch_source(self):
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             before = c.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         archive, _ = snapshot(self.db, self.out)
         restored = self.root / "restore" / "test.db"
         restore_copy(archive, restored)
-        with sqlite3.connect(restored) as c:
+        with closing(sqlite3.connect(restored)) as c, c:
             after = c.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         self.assertEqual(before, after)
         self.assertEqual(integrity_check(restored)[0], 3)

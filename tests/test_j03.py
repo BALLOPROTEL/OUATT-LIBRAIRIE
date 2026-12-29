@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import unittest
@@ -93,7 +94,7 @@ class MigrationTests(unittest.TestCase):
     def test_migration_from_v1_preserves_records_and_writes_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/'old.db'
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 c.execute('CREATE TABLE products(id INTEGER PRIMARY KEY,sku TEXT UNIQUE,name TEXT,category TEXT,price_fcfa INTEGER,stock INTEGER,warning_stock INTEGER)')
                 c.execute('CREATE TABLE sales(id INTEGER PRIMARY KEY,request_id TEXT UNIQUE,product_id INTEGER,quantity INTEGER,price_fcfa INTEGER,total_fcfa INTEGER,created_at TEXT)')
                 c.execute('CREATE TABLE stock_movements(id INTEGER PRIMARY KEY,sale_id INTEGER,product_id INTEGER,delta INTEGER,created_at TEXT)')
@@ -101,14 +102,14 @@ class MigrationTests(unittest.TestCase):
                 c.execute("INSERT INTO sales VALUES (1,'legacy_12345678',1,2,500,1000,'2026-01-01')")
                 c.execute('PRAGMA user_version=1')
             mod.init_db(db)
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],3)
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM sales').fetchone()[0],1)
                 self.assertEqual(c.execute('SELECT stock FROM products WHERE sku="OLD-A"').fetchone()[0],10)
                 self.assertEqual(c.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             copies=list(Path(tmp).glob('old.avant_J03_*.db'))
             self.assertEqual(len(copies),1)
-            with sqlite3.connect(copies[0]) as backup:
+            with closing(sqlite3.connect(copies[0])) as backup, backup:
                 self.assertEqual(backup.execute('PRAGMA user_version').fetchone()[0],1)
                 self.assertEqual(backup.execute('SELECT COUNT(*) FROM sales').fetchone()[0],1)
 

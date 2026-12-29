@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 import uuid
@@ -85,7 +86,7 @@ class UsersPermissionsTests(PocTests):
         self.assertEqual(self.call('users',p,token=self.token)[0],400)
         p.update(password='LongGoodSecret123!')
         self.assertEqual(self.call('users',p,token=self.token)[0],201)
-        with sqlite3.connect(self.db) as c:
+        with closing(sqlite3.connect(self.db)) as c, c:
             digest=c.execute("SELECT password_hash FROM users WHERE username='weakuser'").fetchone()[0]
             self.assertNotIn('LongGoodSecret123!',digest)
             self.assertTrue(digest.startswith('pbkdf2_sha256$600000$'))
@@ -118,18 +119,18 @@ class MigrationV3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db=Path(tmp)/'oldv2.db'
             mod.init_db(db)
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 c.execute('DROP TABLE users')
                 c.execute('DROP TABLE audit_events')
                 c.execute('PRAGMA user_version=2')
             mod.init_db(db)
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],3)
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM products').fetchone()[0],9)
                 self.assertEqual(c.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             previous=list(Path(tmp).glob('oldv2.avant_J03B_*.db'))
             self.assertEqual(len(previous),1)
-            with sqlite3.connect(previous[0]) as c:self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],2)
+            with closing(sqlite3.connect(previous[0])) as c, c:self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],2)
 
     def test_password_recovery_offline_then_login(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,7 +139,7 @@ class MigrationV3Tests(unittest.TestCase):
             self.assertTrue(mod.initial_owner(db,'RecoveryBegin_12345'))
             self.assertFalse(mod.initial_owner(db,'ShouldNotOverwrite_12345'))
             mod.reset_owner_password(db,'NewRecoveryPass_12345')
-            with sqlite3.connect(db) as c:
+            with closing(sqlite3.connect(db)) as c, c:
                 value=c.execute("SELECT password_hash FROM users WHERE username='proprietaire'").fetchone()[0]
                 self.assertTrue(mod.verify_password('NewRecoveryPass_12345',value))
                 self.assertFalse(mod.verify_password('RecoveryBegin_12345',value))
