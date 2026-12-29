@@ -97,12 +97,16 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(mod.sell(db,1,16,str(uuid.uuid4()))[0],201)
             with closing(sqlite3.connect(db)) as c,c:
                 c.execute("UPDATE products SET barcode='00123',variant='Bleu' WHERE id=1")
+                c.execute('DROP TABLE inventory_counts')
+                c.execute('ALTER TABLE products DROP COLUMN stock_revision')
+                c.execute('ALTER TABLE products DROP COLUMN photo_png')
+                c.execute('ALTER TABLE products DROP COLUMN photo_revision')
                 c.execute('DROP TABLE price_changes')
                 c.execute('ALTER TABLE products DROP COLUMN price_revision')
                 c.execute('PRAGMA user_version=4')
             mod.init_db(db);mod.init_db(db)
             with closing(sqlite3.connect(db)) as c:
-                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],5)
+                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],6)
                 self.assertEqual(c.execute('SELECT stock,barcode,variant FROM products WHERE id=1').fetchone(),(4,'00123','Bleu'))
                 self.assertEqual(c.execute('SELECT quantity,total_fcfa FROM sales WHERE id=1').fetchone(),(16,12000))
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM users').fetchone()[0],1)

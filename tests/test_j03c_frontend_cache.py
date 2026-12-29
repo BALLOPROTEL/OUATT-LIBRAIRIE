@@ -37,9 +37,9 @@ class FrontendCacheTests(unittest.TestCase):
 
     def test_j03c_html_loads_correct_versioned_login_script(self):
         _, _, html = self.get("/")
-        _, _, js = self.get("/app.js?v=j04b-0.6.0")
-        self.assertIn("J04-B", html)
-        self.assertIn('src="/app.js?v=j04b-0.6.0"', html)
+        _, _, js = self.get("/app.js?v=j04c-0.7.0")
+        self.assertIn("J04-C", html)
+        self.assertIn('src="/app.js?v=j04c-0.7.0"', html)
         self.assertIn("api('auth/login','POST'", js)
         self.assertNotIn("api('login','POST'", js)
 

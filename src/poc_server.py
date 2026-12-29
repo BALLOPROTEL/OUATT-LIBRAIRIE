@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OUATT Librairie J04-B — tarifs historisés, démo uniquement.
+"""OUATT Librairie J04-C — photos et inventaire, démo uniquement.
 
 Run: python src/poc_server.py --host 0.0.0.0 --port 8765
 """
@@ -25,8 +25,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from catalog_media import normalize_png
 
-VERSION = "J04-B-0.6.0-demo"
+VERSION = "J04-C-0.7.0-demo"
 WORK_FACTOR = 600000
 ROLES = ("proprietaire", "administrateur", "caissier", "stock")
 PERMISSIONS = {
@@ -57,8 +58,8 @@ def data_path() -> Path:
         return Path(custom).expanduser().resolve()
     if sys.platform == "win32":
         base = os.getenv("LOCALAPPDATA") or str(Path.home())
-        return Path(base) / "OUATT_LIBRAIRIE_J04B" / "data"
-    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J04B" / "data"
+        return Path(base) / "OUATT_LIBRAIRIE_J04C" / "data"
+    return Path.home() / ".local" / "share" / "OUATT_LIBRAIRIE_J04C" / "data"
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -74,7 +75,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
 def init_db(db_path: Path) -> None:
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-        if version > 5:
+        if version > 6:
             raise RuntimeError("La base est plus récente que ce prototype : ne pas la modifier.")
         if version == 0:
             c.execute("BEGIN IMMEDIATE")
@@ -115,6 +116,7 @@ def init_db(db_path: Path) -> None:
     ensure_accounts_v3(db_path, fresh=(version == 0))
     ensure_catalog_v4(db_path, fresh=(version == 0))
     ensure_prices_v5(db_path, fresh=(version == 0))
+    ensure_inventory_v6(db_path, fresh=(version == 0))
 
 
 def ensure_catalog_v2(db_path: Path, fresh: bool = False) -> None:
@@ -256,7 +258,7 @@ def ensure_prices_v5(db_path: Path, fresh: bool = False) -> None:
     """Preserve old data; record current prices as baseline, not fabricated history."""
     with closing(connect(db_path)) as c:
         version = int(c.execute("PRAGMA user_version").fetchone()[0])
-        if version == 5:
+        if version >= 5:
             return
         if version != 4:
             raise RuntimeError(f"Migration tarifs inattendue : {version}")
@@ -291,6 +293,36 @@ def ensure_prices_v5(db_path: Path, fresh: bool = False) -> None:
         except BaseException:
             if c.in_transaction:
                 c.execute("ROLLBACK")
+            raise
+
+
+def ensure_inventory_v6(db_path: Path, fresh: bool = False) -> None:
+    with closing(connect(db_path)) as c:
+        version=int(c.execute("PRAGMA user_version").fetchone()[0])
+        if version==6:return
+        if version!=5:raise RuntimeError("Migration inventaire inattendue.")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            if c.execute("PRAGMA user_version").fetchone()[0]!=5:raise RuntimeError("Migration concurrente.")
+            if not fresh:
+                stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                save=db_path.with_name(db_path.stem+".avant_J04C_"+stamp+"_"+secrets.token_hex(4)+".db")
+                with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=ro",uri=True)) as origin, closing(sqlite3.connect(save)) as copy:
+                    origin.backup(copy)
+                    if copy.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise RuntimeError("Sauvegarde J04-C non intègre.")
+            c.execute("ALTER TABLE products ADD COLUMN stock_revision INTEGER NOT NULL DEFAULT 0 CHECK(stock_revision>=0)")
+            c.execute("ALTER TABLE products ADD COLUMN photo_png BLOB DEFAULT NULL")
+            c.execute("ALTER TABLE products ADD COLUMN photo_revision INTEGER NOT NULL DEFAULT 0 CHECK(photo_revision>=0)")
+            c.execute("""CREATE TABLE inventory_counts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE,
+                product_id INTEGER NOT NULL REFERENCES products(id), user_id INTEGER NOT NULL REFERENCES users(id),
+                expected_revision INTEGER NOT NULL, stock_before INTEGER NOT NULL CHECK(stock_before>=0),
+                counted INTEGER NOT NULL CHECK(counted>=0), delta INTEGER NOT NULL,
+                reason TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            c.execute("PRAGMA user_version=6")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:c.execute("ROLLBACK")
             raise
 
 
@@ -541,7 +573,7 @@ def adjust_stock(db_path: Path, product_id: int, delta: int, reason: str, reques
                 c.execute("ROLLBACK");return 404,{"error":"Produit introuvable."}
             if p["stock"]+delta<0:
                 c.execute("ROLLBACK");return 409,{"error":"Stock négatif interdit."}
-            result=c.execute("UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock+?>=0",(delta,now,product_id,delta))
+            result=c.execute("UPDATE products SET stock=stock+?,stock_revision=stock_revision+1,updated_at=? WHERE id=? AND stock+?>=0",(delta,now,product_id,delta))
             if result.rowcount!=1:
                 c.execute("ROLLBACK");return 409,{"error":"Stock devenu insuffisant."}
             c.execute("""INSERT INTO stock_adjustments
@@ -555,6 +587,81 @@ def adjust_stock(db_path: Path, product_id: int, delta: int, reason: str, reques
             raise
 
 
+def product_photo(db_path, product_id):
+    with closing(connect(db_path)) as c:
+        row=c.execute("SELECT photo_png,photo_revision FROM products WHERE id=?",(product_id,)).fetchone()
+        if not row:return 404,{"error":"Produit introuvable."}
+        return 200,{"png":base64.b64encode(row["photo_png"]).decode("ascii") if row["photo_png"] else None,"revision":row["photo_revision"]}
+
+
+def set_photo(db_path,product_id,data,actor_id):
+    if "png" not in data:return 400,{"error":"Photo absente."}
+    try:
+        blob=normalize_png(data["png"]) if data["png"] is not None else None
+    except ValueError as exc:
+        return 400,{"error":str(exc)}
+    with closing(connect(db_path)) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            row=c.execute("SELECT photo_revision FROM products WHERE id=?",(product_id,)).fetchone()
+            if not row:
+                c.execute("ROLLBACK");return 404,{"error":"Produit introuvable."}
+            revision=data.get("expected_revision")
+            if type(revision) is not int or revision!=row["photo_revision"]:
+                c.execute("ROLLBACK");return 409,{"error":"Photo modifiée. Actualisez le catalogue."}
+            c.execute("UPDATE products SET photo_png=?,photo_revision=photo_revision+1 WHERE id=?",(blob,product_id))
+            write_audit(c,actor_id,"catalog.photo_changed",str(product_id),"Photo remplacée" if blob else "Photo supprimée")
+            c.execute("COMMIT")
+            return 200,{"revision":revision+1,"has_photo":bool(blob)}
+        except BaseException:
+            if c.in_transaction:c.execute("ROLLBACK")
+            raise
+
+
+def count_inventory(db_path,product_id,data,actor_id):
+    counted,revision,reason,key=(data.get(k) for k in ("counted","expected_revision","reason","request_id"))
+    if type(counted) is not int or not 0<=counted<=100000000 or type(revision) is not int or revision<0:
+        return 400,{"error":"Quantité ou version invalide."}
+    if not isinstance(reason,str) or not 5<=len(reason.strip())<=200 or any(ord(x)<32 for x in reason):
+        return 400,{"error":"Motif obligatoire (5 à 200 caractères)."}
+    if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",key):
+        return 400,{"error":"Identifiant de demande invalide."}
+    reason=reason.strip()
+    with closing(connect(db_path)) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            prev=c.execute("SELECT * FROM inventory_counts WHERE request_id=?",(key,)).fetchone()
+            if prev:
+                if (prev["product_id"],prev["counted"],prev["expected_revision"],prev["reason"],prev["user_id"])!=(product_id,counted,revision,reason,actor_id):
+                    c.execute("ROLLBACK");return 409,{"error":"Identifiant déjà utilisé."}
+                c.execute("COMMIT");return 200,{"stock_after":prev["counted"],"delta":prev["delta"],"replayed":True}
+            p=c.execute("SELECT stock,stock_revision FROM products WHERE id=?",(product_id,)).fetchone()
+            if not p:
+                c.execute("ROLLBACK");return 404,{"error":"Produit introuvable."}
+            if p["stock_revision"]!=revision:
+                c.execute("ROLLBACK");return 409,{"error":"Stock modifié depuis le début du comptage. Recomptez."}
+            delta=counted-p["stock"];now=utc_now()
+            cur=c.execute("""INSERT INTO inventory_counts(request_id,product_id,user_id,expected_revision,stock_before,counted,delta,reason,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?)""",(key,product_id,actor_id,revision,p["stock"],counted,delta,reason,now))
+            # Every confirmed count advances the revision, even if no adjustment is required.
+            c.execute("UPDATE products SET stock=?,stock_revision=stock_revision+1,updated_at=? WHERE id=?",(counted,now,product_id))
+            if delta:
+                c.execute("""INSERT INTO stock_adjustments(request_id,product_id,delta,stock_before,stock_after,reason,created_at)
+                    VALUES (?,?,?,?,?,?,?)""",("INV_"+secrets.token_hex(20),product_id,delta,p["stock"],counted,reason,now))
+            write_audit(c,actor_id,"stock.inventory_count",str(cur.lastrowid),f"Produit {product_id}; écart {delta}")
+            c.execute("COMMIT")
+            return 201,{"stock_after":counted,"delta":delta,"replayed":False}
+        except BaseException:
+            if c.in_transaction:c.execute("ROLLBACK")
+            raise
+
+
+def list_inventory(db_path):
+    with closing(connect(db_path)) as c:
+        return [dict(row) for row in c.execute("""SELECT i.id,p.sku,i.stock_before,i.counted,i.delta,i.reason,i.created_at,u.username
+            FROM inventory_counts i JOIN products p ON p.id=i.product_id JOIN users u ON u.id=i.user_id ORDER BY i.id DESC LIMIT 100""")]
+
+
 def list_stock_adjustments(db_path: Path) -> list[dict]:
     with closing(connect(db_path)) as c:
         return [dict(row) for row in c.execute("""SELECT a.id,p.sku,p.name,a.delta,a.stock_before,a.stock_after,a.reason,a.created_at
@@ -563,7 +670,7 @@ def list_stock_adjustments(db_path: Path) -> list[dict]:
 
 def get_products(db_path: Path) -> list[dict]:
     with closing(connect(db_path)) as c:
-        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active,barcode,variant,price_revision FROM products ORDER BY id")]
+        return [dict(x) for x in c.execute("SELECT id,sku,name,category,unit,price_fcfa,cost_fcfa,stock,warning_stock,active,barcode,variant,price_revision,stock_revision,photo_revision,CASE WHEN photo_png IS NULL THEN 0 ELSE 1 END AS has_photo FROM products ORDER BY id")]
 
 
 def get_sales(db_path: Path) -> list[dict]:
@@ -615,7 +722,7 @@ def sell(db_path: Path, product_id: int, qty: int, request_id: str, actor_id: in
             if product["stock"] < qty:
                 c.execute("ROLLBACK")
                 return 409, {"error": f'Stock insuffisant : {product["stock"]} disponible(s).', "stock_now": product["stock"]}
-            result = c.execute("UPDATE products SET stock=stock-? WHERE id=? AND stock>=?", (qty, product_id, qty))
+            result = c.execute("UPDATE products SET stock=stock-?,stock_revision=stock_revision+1 WHERE id=? AND stock>=?", (qty, product_id, qty))
             if result.rowcount != 1:
                 c.execute("ROLLBACK")
                 return 409, {"error": "Stock devenu insuffisant."}
@@ -745,12 +852,12 @@ class PocHandler(BaseHTTPRequestHandler):
             return None
         return user
 
-    def read_json(self) -> dict | None:
+    def read_json(self, max_bytes=4096) -> dict | None:
         if not self.headers.get("Content-Type","").lower().startswith("application/json"):
             self.json(415,{"error":"Format JSON requis."});return None
         try:
             size=int(self.headers.get("Content-Length",0))
-            if size<2 or size>4096:
+            if size<2 or size>max_bytes:
                 self.json(413,{"error":"JSON invalide ou trop volumineux."});return None
             data=json.loads(self.rfile.read(size))
             if not isinstance(data,dict):raise ValueError("not object")
@@ -768,8 +875,10 @@ class PocHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/"):
             permission={"/api/products":"products:read", "/api/sales":"sales:read", "/api/stats":"finance:read",
-                        "/api/stock-adjustments":"stock:read", "/api/users":"users:read", "/api/audit":"audit:read"}.get(path)
+                        "/api/stock-adjustments":"stock:read", "/api/inventory":"stock:read", "/api/users":"users:read", "/api/audit":"audit:read"}.get(path)
             price_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/prices",path)
+            photo_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/photo",path)
+            if photo_match: permission="products:read"
             if price_match: permission="prices:manage"
             user=self.protected(permission)
             if not user:return
@@ -780,6 +889,10 @@ class PocHandler(BaseHTTPRequestHandler):
                 if user["role"]!="proprietaire":
                     for p in values:p.pop("cost_fcfa",None)
                 self.json(200,{"products":values})
+            elif photo_match:
+                code,result=product_photo(self.server.db_path,int(photo_match.group(1)))
+                self.json(code,result)
+            elif path=="/api/inventory":self.json(200,{"counts":list_inventory(self.server.db_path)})
             elif price_match:
                 code,result=read_prices(self.server.db_path,int(price_match.group(1)))
                 self.json(code,result)
@@ -818,6 +931,10 @@ class PocHandler(BaseHTTPRequestHandler):
         match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/adjust-stock",path)
         account_action=re.fullmatch(r"/api/users/([1-9][0-9]*)/(deactivate|reset-password)",path)
         price_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/prices",path)
+        photo_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/photo",path)
+        count_match=re.fullmatch(r"/api/catalog/products/([1-9][0-9]*)/inventory",path)
+        if photo_match: perm="catalog:create"
+        if count_match: perm="stock:adjust"
         if price_match: perm="prices:manage"
         if match: perm="stock:adjust"
         if account_action:perm="users:manage"
@@ -835,6 +952,14 @@ class PocHandler(BaseHTTPRequestHandler):
             data=self.read_json()
             if data is None:return
             code,result=create_user(self.server.db_path,user,data)
+        elif photo_match:
+            data=self.read_json(1_000_000)
+            if data is None:return
+            code,result=set_photo(self.server.db_path,int(photo_match.group(1)),data,user["id"])
+        elif count_match:
+            data=self.read_json()
+            if data is None:return
+            code,result=count_inventory(self.server.db_path,int(count_match.group(1)),data,user["id"])
         elif price_match:
             data=self.read_json()
             if data is None:return
@@ -867,16 +992,16 @@ def backup(db_path: Path, dst: Path) -> None:
 
 
 def main():
-    ap=argparse.ArgumentParser(description="J04-B — tarifs historisés (démo uniquement)")
+    ap=argparse.ArgumentParser(description="J04-C — photos et inventaire (démo uniquement)")
     ap.add_argument("--host",default="0.0.0.0")
     ap.add_argument("--port",type=int,default=8765)
-    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j04b.db")
+    ap.add_argument("--db",type=Path,default=data_path()/"ouatt_j04c.db")
     ap.add_argument("--backup",type=Path,help="Sauvegarder la base fictive")
     ap.add_argument("--reset-owner",action="store_true",help="Réinitialisation propriétaire HORS LIGNE, serveur arrêté")
     args=ap.parse_args()
     # Protect earlier installations even when the new module is launched with --db.
     args.db = args.db.expanduser().resolve()
-    if any(part.upper() in ("OUATT_LIBRAIRIE_J03C", "OUATT_LIBRAIRIE_J03B", "OUATT_LIBRAIRIE_J03A", "OUATT_LIBRAIRIE_J04A") for part in args.db.parts) or args.db.name.lower() in ("ouatt_j03c.db", "ouatt_j03b.db", "ouatt_j03a.db", "ouatt_j04a.db"):
+    if any(part.upper() in ("OUATT_LIBRAIRIE_J03C", "OUATT_LIBRAIRIE_J03B", "OUATT_LIBRAIRIE_J03A", "OUATT_LIBRAIRIE_J04A", "OUATT_LIBRAIRIE_J04B") for part in args.db.parts) or args.db.name.lower() in ("ouatt_j03c.db", "ouatt_j03b.db", "ouatt_j03a.db", "ouatt_j04a.db", "ouatt_j04b.db"):
         ap.error("Base d'un lot antérieur interdite. Utiliser une nouvelle base ou une copie renommée.")
     if args.backup:
         backup(args.db,args.backup)
@@ -894,9 +1019,9 @@ def main():
     if first:
         initial_owner(args.db,pw)
     with PocHTTPServer((args.host,args.port),args.db) as server:
-        print("\nLibrairie du Bord Chez Ouatt — J04-B TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
+        print("\nLibrairie du Bord Chez Ouatt — J04-C TEST : NE PAS UTILISER EN PRODUCTION",flush=True)
         print(f"URL locale : http://127.0.0.1:{server.server_port}",flush=True)
-        print("Base séparée J04-B :",args.db,flush=True)
+        print("Base séparée J04-C :",args.db,flush=True)
         if first:
             print("IDENTIFIANT PROPRIÉTAIRE : proprietaire",flush=True)
             print("MOT DE PASSE INITIAL (AFFICHÉ UNE SEULE FOIS) :",pw,flush=True)

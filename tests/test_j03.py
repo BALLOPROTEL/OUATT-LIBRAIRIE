@@ -103,7 +103,7 @@ class MigrationTests(unittest.TestCase):
                 c.execute('PRAGMA user_version=1')
             mod.init_db(db)
             with closing(sqlite3.connect(db)) as c, c:
-                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],5)
+                self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],6)
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM sales').fetchone()[0],1)
                 self.assertEqual(c.execute('SELECT stock FROM products WHERE sku="OLD-A"').fetchone()[0],10)
                 self.assertEqual(c.execute('PRAGMA integrity_check').fetchone()[0],'ok')
